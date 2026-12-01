@@ -12,7 +12,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * <li>attribution: required</li>
  * <li>license: license name or id (required)</li>
  * <li>references: optional, one per line or ; separated, each "Title | URL", "Title" or
- * "URL". Added to the row's references for this field only.</li>
+ * "URL". Saved with this field only.</li>
  * </ul>
  *
  * A blank contributor, attribution or license falls back to the row's value, so sheets

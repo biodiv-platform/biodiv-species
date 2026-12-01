@@ -19,6 +19,12 @@ public class SpeciesBatchUploadRow {
 	private List<SpeciesBatchFieldValue> fields = new ArrayList<>();
 	/** The create payloads from the preview, one per species field */
 	private List<SpeciesFieldUpdateData> fieldPayloads = new ArrayList<>();
+	/**
+	 * The row's common references (from the References column of the main mapping).
+	 * Added to the species page itself, as POST /v1/species/add/reference/{speciesId}
+	 * does, not to each species field.
+	 */
+	private List<Reference> references = new ArrayList<>();
 
 	public SpeciesBatchUploadRow() {
 		super();
@@ -46,6 +52,14 @@ public class SpeciesBatchUploadRow {
 
 	public void setSpeciesId(Long speciesId) {
 		this.speciesId = speciesId;
+	}
+
+	public List<Reference> getReferences() {
+		return references;
+	}
+
+	public void setReferences(List<Reference> references) {
+		this.references = references;
 	}
 
 	public List<SpeciesBatchFieldValue> getFields() {

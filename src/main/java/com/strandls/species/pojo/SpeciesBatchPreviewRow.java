@@ -14,7 +14,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * <li>speciesId: id of the species page to fill (required, used as given)</li>
  * <li>language: language name (required)</li>
  * <li>references: optional, one per line or ; separated, each "Title | URL", "Title"
- * or "URL". Applies to every species field of the row.</li>
+ * or "URL". Common references: added to the species page itself on upload.</li>
  * <li>fields: the species field values, each with its own contributor, attribution,
  * license and (optional) references</li>
  * <li>contributor, attribution, license: optional row-wide fallbacks, used only for a

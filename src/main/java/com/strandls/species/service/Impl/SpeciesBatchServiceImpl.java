@@ -31,11 +31,13 @@ import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
 import com.strandls.species.dao.FieldHeaderDao;
 import com.strandls.species.dao.FieldNewDao;
+import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
 import com.strandls.species.dao.SpeciesFieldDao;
 import com.strandls.species.pojo.FieldHeader;
 import com.strandls.species.pojo.FieldNew;
 import com.strandls.species.pojo.Reference;
+import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
 import com.strandls.species.pojo.SpeciesBatchFieldCell;
@@ -130,6 +132,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	@Inject
 	private UserGroupServiceApi ugService;
 
+	@Inject
+	private ReferenceDao referenceDao;
+
 	private final Long defaultLanguageId = Long
 			.parseLong(PropertyFileUtil.fetchProperty("config.properties", "defaultLanguageId"));
 
@@ -186,6 +191,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		Map<Long, Species> pages = new HashMap<>();
 		Map<Long, MailData> mailData = new HashMap<>();
 		Set<Long> changedPages = new LinkedHashSet<>();
+		// Common references on each page ("title|url"), existing and added by this upload,
+		// so rows for the same page (e.g. one per language) don't add them twice
+		Map<Long, Set<String>> pageReferences = new HashMap<>();
 		List<SpeciesBatchUploadResult> results = new ArrayList<>();
 
 		for (SpeciesBatchUploadRow row : uploadRequest.getRows()) {
@@ -218,6 +226,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 				result.setSpeciesFieldIds(ids);
 				result.setStatus(SpeciesBatchUploadResult.SAVED);
 				changedPages.add(page.getId());
+				if (!addCommonReferences(request, page.getId(), row.getReferences(), pageReferences))
+					result.setMessage("Species fields saved, but the common references couldn't be added");
 				//logRowActivity(request, authHeader, page, row, ids, mailData);
 			} catch (Exception e) {
 				logger.error("Batch upload failed for row {}: {}", row.getRowNumber(), e.getMessage());
@@ -231,6 +241,55 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			refreshPage(pages.get(speciesId));
 
 		return results;
+	}
+
+	/**
+	 * Adds the row's common references to the species page with the same service call as
+	 * POST /v1/species/add/reference/{speciesId}, skipping ones the page already has.
+	 * Returns false if adding them failed.
+	 */
+	private boolean addCommonReferences(HttpServletRequest request, Long speciesId, List<Reference> references,
+			Map<Long, Set<String>> pageReferences) {
+		if (references == null || references.isEmpty())
+			return true;
+		Set<String> onPage = pageReferences.computeIfAbsent(speciesId, id -> {
+			Set<String> keys = new HashSet<>();
+			List<Reference> existing = referenceDao.findBySpeciesId(id);
+			if (existing != null)
+				existing.stream().filter(r -> !Boolean.TRUE.equals(r.getIsDeleted()))
+						.forEach(r -> keys.add(referenceKey(r.getTitle(), r.getUrl())));
+			return keys;
+		});
+
+		List<ReferenceCreateData> toAdd = new ArrayList<>();
+		Set<String> keys = new HashSet<>();
+		for (Reference reference : references) {
+			if (reference == null || SpeciesBatchParser.isBlank(reference.getTitle()))
+				continue;
+			String key = referenceKey(reference.getTitle(), reference.getUrl());
+			if (onPage.contains(key) || !keys.add(key))
+				continue;
+			String url = SpeciesBatchParser.isBlank(reference.getUrl()) ? null : reference.getUrl().trim();
+			toAdd.add(new ReferenceCreateData(speciesId, reference.getTitle().trim(), url));
+		}
+		if (toAdd.isEmpty())
+			return true;
+
+		try {
+			List<Reference> added = speciesServices.createReference(request, speciesId, toAdd);
+			if (added == null)
+				return false;
+			onPage.addAll(keys);
+			return true;
+		} catch (Exception e) {
+			logger.error("Couldn't add common references to species {}: {}", speciesId, e.getMessage());
+			return false;
+		}
+	}
+
+	private static String referenceKey(String title, String url) {
+		return SpeciesBatchParser.trim(title).toLowerCase(Locale.ROOT) + "|"
+				+ SpeciesBatchParser.trim(url).toLowerCase(Locale.ROOT);
 	}
 
 	/** Checks that need no lookup: everything a species field entry must have is present */
@@ -363,7 +422,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 		result.setStatus(DEFAULT_STATUS);
 
-		// Row references: added to every species field of the row
+		// Common references: added to the species page itself on upload (addCommonReferences),
+		// not to each species field
 		result.setReferences(SpeciesBatchParser.parseReferences(row.getReferences()));
 		warnBadReferenceLinks(result.getReferences(), "", warnings);
 
@@ -424,21 +484,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			if (reference.getUrl() != null && !SpeciesBatchParser.isUrl(reference.getUrl()))
 				warnings.add(prefix + "Reference link \"" + reference.getUrl() + "\" isn't an http(s) URL");
 		}
-	}
-
-	/** Row references followed by the field's own, without repeating one that is in both */
-	private static List<Reference> mergeReferences(List<Reference> rowReferences, List<Reference> fieldReferences) {
-		List<Reference> merged = new ArrayList<>();
-		Set<String> seen = new HashSet<>();
-		for (List<Reference> list : Arrays.asList(rowReferences, fieldReferences)) {
-			for (Reference reference : list) {
-				String key = SpeciesBatchParser.trim(reference.getTitle()) + "|"
-						+ SpeciesBatchParser.trim(reference.getUrl());
-				if (seen.add(key))
-					merged.add(reference);
-			}
-		}
-		return merged;
 	}
 
 	// ---- license / language ------------------------------------------------
@@ -581,10 +626,10 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			errors.add(prefix + "License missing");
 		}
 
-		// References (optional): the row's, plus this field's own
+		// References (optional): this field's own only; common references go on the page
 		List<Reference> own = SpeciesBatchParser.parseReferences(cell.getReferences());
 		warnBadReferenceLinks(own, prefix, result.getWarnings());
-		field.setReferences(mergeReferences(result.getReferences(), own));
+		field.setReferences(own);
 
 		return field;
 	}

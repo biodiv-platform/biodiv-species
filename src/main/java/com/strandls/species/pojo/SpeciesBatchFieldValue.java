@@ -8,7 +8,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * One checked species field of a batch upload row: which leaf field it fills, the
  * content (HTML or plain text), and this field's own resolved contributors,
- * attribution, license and references (row references plus the field's own). The
+ * attribution, license and its own references (common references go on the page). The
  * label and the resolved values are filled in by the preview.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
