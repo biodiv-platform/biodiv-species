@@ -11,13 +11,14 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * validates it.
  *
  * <ul>
- * <li>contributor: one or more user emails separated by , ; or new line</li>
- * <li>attribution: required</li>
- * <li>license: license name or id (required)</li>
  * <li>speciesId: id of the species page to fill (required, used as given)</li>
  * <li>language: language name (required)</li>
- * <li>references: one per line or ; separated, each "Title | URL", "Title" or
- * "URL"</li>
+ * <li>references: optional, one per line or ; separated, each "Title | URL", "Title"
+ * or "URL". Applies to every species field of the row.</li>
+ * <li>fields: the species field values, each with its own contributor, attribution,
+ * license and (optional) references</li>
+ * <li>contributor, attribution, license: optional row-wide fallbacks, used only for a
+ * field that leaves its own blank (sheets mapped the old way)</li>
  * </ul>
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -31,7 +32,7 @@ public class SpeciesBatchPreviewRow {
 	private String license;
 	private String language;
 	private String references;
-	private List<SpeciesBatchFieldValue> fields = new ArrayList<>();
+	private List<SpeciesBatchFieldCell> fields = new ArrayList<>();
 
 	public SpeciesBatchPreviewRow() {
 		super();
@@ -101,11 +102,11 @@ public class SpeciesBatchPreviewRow {
 		this.references = references;
 	}
 
-	public List<SpeciesBatchFieldValue> getFields() {
+	public List<SpeciesBatchFieldCell> getFields() {
 		return fields;
 	}
 
-	public void setFields(List<SpeciesBatchFieldValue> fields) {
+	public void setFields(List<SpeciesBatchFieldCell> fields) {
 		this.fields = fields;
 	}
 }

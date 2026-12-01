@@ -38,6 +38,7 @@ import com.strandls.species.pojo.FieldNew;
 import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
+import com.strandls.species.pojo.SpeciesBatchFieldCell;
 import com.strandls.species.pojo.SpeciesBatchFieldValue;
 import com.strandls.species.pojo.SpeciesBatchPreviewRequest;
 import com.strandls.species.pojo.SpeciesBatchPreviewResult;
@@ -344,24 +345,27 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		result.setScientificName(SpeciesBatchParser.trim(row.getScientificName()));
 
 		resolveSpeciesPage(row, result);
-		resolveContributors(row, result, lookups);
-
-		// Attribution, License and Language are required columns
-		String attribution = SpeciesBatchParser.trim(row.getAttribution());
-		if (attribution.isEmpty())
-			errors.add("Attribution missing");
-		result.setAttributions(attribution);
-
-		resolveLicense(row, result, lookups);
 		resolveLanguage(row, result, lookups);
+
+		// Contributor, Attribution and License belong to each species field (resolveFields).
+		// Row-wide values are optional fallbacks for fields that leave theirs blank; they are
+		// checked here once so a bad one is reported once, not once per field.
+		if (!SpeciesBatchParser.isBlank(row.getContributor()))
+			result.setContributors(resolveContributors(row.getContributor(), "", errors, lookups));
+		result.setAttributions(SpeciesBatchParser.trim(row.getAttribution()));
+		if (!SpeciesBatchParser.isBlank(row.getLicense())) {
+			License license = resolveLicense(row.getLicense(), "", errors, lookups);
+			if (license != null) {
+				result.setLicenseId(license.getId());
+				result.setLicenseName(license.getName());
+			}
+		}
 
 		result.setStatus(DEFAULT_STATUS);
 
+		// Row references: added to every species field of the row
 		result.setReferences(SpeciesBatchParser.parseReferences(row.getReferences()));
-		for (Reference reference : result.getReferences()) {
-			if (reference.getUrl() != null && !SpeciesBatchParser.isUrl(reference.getUrl()))
-				warnings.add("Reference link \"" + reference.getUrl() + "\" isn't an http(s) URL");
-		}
+		warnBadReferenceLinks(result.getReferences(), "", warnings);
 
 		resolveFields(row, result, lookups);
 
@@ -385,42 +389,71 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	// ---- contributors ------------------------------------------------------
 
-	private void resolveContributors(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
-		List<String> emails = SpeciesBatchParser.splitList(row.getContributor());
+	/**
+	 * Contributor emails of one cell resolved to users. Problems are added to errors,
+	 * each starting with prefix (the field's label, or "" for the row-wide cell).
+	 */
+	private List<SpeciesBatchContributor> resolveContributors(String cell, String prefix, List<String> errors,
+			Lookups lookups) {
+		List<SpeciesBatchContributor> contributors = new ArrayList<>();
+		List<String> emails = SpeciesBatchParser.splitList(cell);
 		if (emails.isEmpty()) {
-			result.getErrors().add("Contributor missing");
-			return;
+			errors.add(prefix + "Contributor missing");
+			return contributors;
 		}
 		Set<Long> seen = new HashSet<>();
 		for (String email : emails) {
 			if (!SpeciesBatchParser.isEmail(email)) {
-				result.getErrors().add("Contributor \"" + email + "\" isn't an email address");
+				errors.add(prefix + "Contributor \"" + email + "\" isn't an email address");
 				continue;
 			}
 			UserLookup lookup = lookups.user(email);
 			if (lookup.failed) {
-				result.getErrors().add("Couldn't look up contributor " + email + ", try again");
+				errors.add(prefix + "Couldn't look up contributor " + email + ", try again");
 			} else if (lookup.contributor == null) {
-				result.getErrors().add("No user with email " + email);
+				errors.add(prefix + "No user with email " + email);
 			} else if (seen.add(lookup.contributor.getUserId())) {
-				result.getContributors().add(lookup.contributor);
+				contributors.add(lookup.contributor);
 			}
 		}
+		return contributors;
+	}
+
+	private static void warnBadReferenceLinks(List<Reference> references, String prefix, List<String> warnings) {
+		for (Reference reference : references) {
+			if (reference.getUrl() != null && !SpeciesBatchParser.isUrl(reference.getUrl()))
+				warnings.add(prefix + "Reference link \"" + reference.getUrl() + "\" isn't an http(s) URL");
+		}
+	}
+
+	/** Row references followed by the field's own, without repeating one that is in both */
+	private static List<Reference> mergeReferences(List<Reference> rowReferences, List<Reference> fieldReferences) {
+		List<Reference> merged = new ArrayList<>();
+		Set<String> seen = new HashSet<>();
+		for (List<Reference> list : Arrays.asList(rowReferences, fieldReferences)) {
+			for (Reference reference : list) {
+				String key = SpeciesBatchParser.trim(reference.getTitle()) + "|"
+						+ SpeciesBatchParser.trim(reference.getUrl());
+				if (seen.add(key))
+					merged.add(reference);
+			}
+		}
+		return merged;
 	}
 
 	// ---- license / language ------------------------------------------------
 
-	private void resolveLicense(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
-		String cell = SpeciesBatchParser.trim(row.getLicense());
+	/** License of one cell by id or name, or null with the problem added to errors */
+	private License resolveLicense(String rawCell, String prefix, List<String> errors, Lookups lookups) {
+		String cell = SpeciesBatchParser.trim(rawCell);
+		if (cell.isEmpty()) {
+			errors.add(prefix + "License missing");
+			return null;
+		}
 		List<License> licenses = lookups.licenses();
 		if (licenses == null) {
-			result.getErrors().add("Couldn't load the license list, try again");
-			return;
-		}
-
-		if (cell.isEmpty()) {
-			result.getErrors().add("License missing");
-			return;
+			errors.add(prefix + "Couldn't load the license list, try again");
+			return null;
 		}
 		Long id = SpeciesBatchParser.toLong(cell);
 		String normalized = SpeciesBatchParser.normalize(cell);
@@ -428,12 +461,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 				.filter(l -> (id != null && id.equals(l.getId()))
 						|| SpeciesBatchParser.normalize(l.getName()).equals(normalized))
 				.findFirst().orElse(null);
-		if (license == null) {
-			result.getErrors().add("License \"" + cell + "\" not found");
-			return;
-		}
-		result.setLicenseId(license.getId());
-		result.setLicenseName(license.getName());
+		if (license == null)
+			errors.add(prefix + "License \"" + cell + "\" not found");
+		return license;
 	}
 
 	/** Language by name (case-insensitive) among all languages not marked dirty */
@@ -463,7 +493,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	// ---- fields ------------------------------------------------------------
 
 	private void resolveFields(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
-		List<SpeciesBatchFieldValue> values = row.getFields() == null ? new ArrayList<>() : row.getFields();
+		List<SpeciesBatchFieldCell> values = row.getFields() == null ? new ArrayList<>() : row.getFields();
 		Long speciesId = result.getSpeciesId();
 		Long languageId = result.getLanguageId();
 		// Content already on the page, as "fieldId:languageId": another language isn't a duplicate
@@ -471,7 +501,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		String languageName = result.getLanguageName() != null ? result.getLanguageName() : "this language";
 		Set<Long> seen = new HashSet<>();
 
-		for (SpeciesBatchFieldValue value : values) {
+		for (SpeciesBatchFieldCell value : values) {
 			if (value == null || SpeciesBatchParser.isBlank(value.getValue()))
 				continue;
 			Long fieldId = value.getFieldId();
@@ -503,21 +533,71 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 							+ firstRow + " for this page; both are added");
 			}
 
-			result.getFields().add(new SpeciesBatchFieldValue(fieldId, field.label, value.getValue().trim()));
+			result.getFields().add(resolveFieldDetails(row, result, value, field.label, lookups));
 		}
 		if (result.getFields().isEmpty())
 			result.getWarnings().add("No species field values in this row");
 	}
 
-	private List<SpeciesFieldUpdateData> buildPayloads(SpeciesBatchPreviewResult result) {
-		List<Long> contributorIds = result.getContributors().stream().map(SpeciesBatchContributor::getUserId)
-				.collect(Collectors.toList());
+	/**
+	 * This field's own contributors, attribution, license and references. A blank
+	 * contributor, attribution or license cell falls back to the row-wide one (already
+	 * checked in previewRow, so its problems aren't repeated here). Problems start with
+	 * the field's label, so the preview says which field they belong to.
+	 */
+	private SpeciesBatchFieldValue resolveFieldDetails(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result,
+			SpeciesBatchFieldCell cell, String label, Lookups lookups) {
+		SpeciesBatchFieldValue field = new SpeciesBatchFieldValue(cell.getFieldId(), label, cell.getValue().trim());
+		String prefix = label + ": ";
+		List<String> errors = result.getErrors();
 
+		// Contributor (required)
+		if (!SpeciesBatchParser.isBlank(cell.getContributor()))
+			field.setContributors(resolveContributors(cell.getContributor(), prefix, errors, lookups));
+		else if (!SpeciesBatchParser.isBlank(row.getContributor()))
+			field.setContributors(new ArrayList<>(result.getContributors()));
+		else
+			errors.add(prefix + "Contributor missing");
+
+		// Attribution (required)
+		String attribution = !SpeciesBatchParser.isBlank(cell.getAttribution())
+				? cell.getAttribution().trim()
+				: SpeciesBatchParser.trim(row.getAttribution());
+		if (attribution.isEmpty())
+			errors.add(prefix + "Attribution missing");
+		field.setAttributions(attribution);
+
+		// License (required)
+		if (!SpeciesBatchParser.isBlank(cell.getLicense())) {
+			License license = resolveLicense(cell.getLicense(), prefix, errors, lookups);
+			if (license != null) {
+				field.setLicenseId(license.getId());
+				field.setLicenseName(license.getName());
+			}
+		} else if (!SpeciesBatchParser.isBlank(row.getLicense())) {
+			field.setLicenseId(result.getLicenseId());
+			field.setLicenseName(result.getLicenseName());
+		} else {
+			errors.add(prefix + "License missing");
+		}
+
+		// References (optional): the row's, plus this field's own
+		List<Reference> own = SpeciesBatchParser.parseReferences(cell.getReferences());
+		warnBadReferenceLinks(own, prefix, result.getWarnings());
+		field.setReferences(mergeReferences(result.getReferences(), own));
+
+		return field;
+	}
+
+	/** One create payload per species field, each with that field's own details */
+	private List<SpeciesFieldUpdateData> buildPayloads(SpeciesBatchPreviewResult result) {
 		List<SpeciesFieldUpdateData> payloads = new ArrayList<>();
 		for (SpeciesBatchFieldValue field : result.getFields()) {
-			payloads.add(new SpeciesFieldUpdateData(false, field.getFieldId(), null, result.getLicenseId(),
-					field.getValue(), result.getStatus(), result.getLanguageId(), result.getAttributions(),
-					new ArrayList<>(), contributorIds, result.getReferences()));
+			List<Long> contributorIds = field.getContributors().stream().map(SpeciesBatchContributor::getUserId)
+					.collect(Collectors.toList());
+			payloads.add(new SpeciesFieldUpdateData(false, field.getFieldId(), null, field.getLicenseId(),
+					field.getValue(), result.getStatus(), result.getLanguageId(), field.getAttributions(),
+					new ArrayList<>(), contributorIds, field.getReferences()));
 		}
 		return payloads;
 	}
