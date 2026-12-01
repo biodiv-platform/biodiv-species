@@ -15,6 +15,9 @@ public class SpeciesBatchPreviewResult {
 	private Integer rowNumber;
 	private String scientificName;
 	private Long speciesId;
+	private Long taxonConceptId;
+	/** True when the taxon has no species page yet: one is created on upload */
+	private boolean newPage;
 	private List<SpeciesBatchContributor> contributors = new ArrayList<>();
 	private String attributions;
 	private Long licenseId;
@@ -150,5 +153,21 @@ public class SpeciesBatchPreviewResult {
 
 	public void setWarnings(List<String> warnings) {
 		this.warnings = warnings;
+	}
+
+	public Long getTaxonConceptId() {
+		return taxonConceptId;
+	}
+
+	public void setTaxonConceptId(Long taxonConceptId) {
+		this.taxonConceptId = taxonConceptId;
+	}
+
+	public boolean isNewPage() {
+		return newPage;
+	}
+
+	public void setNewPage(boolean newPage) {
+		this.newPage = newPage;
 	}
 }

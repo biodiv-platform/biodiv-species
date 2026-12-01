@@ -15,6 +15,8 @@ public class SpeciesBatchUploadRow {
 	private Integer rowNumber;
 	private String scientificName;
 	private Long speciesId;
+	/** Taxon of the page; used to find or create the page when speciesId is empty */
+	private Long taxonConceptId;
 	/** The row's fields with their labels; used for the activity entry */
 	private List<SpeciesBatchFieldValue> fields = new ArrayList<>();
 	/** The create payloads from the preview, one per species field */
@@ -76,5 +78,13 @@ public class SpeciesBatchUploadRow {
 
 	public void setFieldPayloads(List<SpeciesFieldUpdateData> fieldPayloads) {
 		this.fieldPayloads = fieldPayloads;
+	}
+
+	public Long getTaxonConceptId() {
+		return taxonConceptId;
+	}
+
+	public void setTaxonConceptId(Long taxonConceptId) {
+		this.taxonConceptId = taxonConceptId;
 	}
 }

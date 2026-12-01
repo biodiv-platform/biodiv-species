@@ -11,7 +11,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * validates it.
  *
  * <ul>
- * <li>speciesId: id of the species page to fill (required, used as given)</li>
+ * <li>taxonConceptId: taxon of the species page (required)</li>
+ * <li>speciesId: id of the species page to fill (optional). When blank, the taxon's
+ * existing page is used, or a new page is created for it on upload</li>
  * <li>language: language name (required)</li>
  * <li>references: optional, one per line or ; separated, each "Title | URL", "Title"
  * or "URL". Common references: added to the species page itself on upload.</li>
@@ -27,6 +29,8 @@ public class SpeciesBatchPreviewRow {
 	private Integer rowNumber;
 	private String scientificName;
 	private String speciesId;
+	/** Taxon of the species page (required). With no speciesId, its page is used or created */
+	private String taxonConceptId;
 	private String contributor;
 	private String attribution;
 	private String license;
@@ -108,5 +112,13 @@ public class SpeciesBatchPreviewRow {
 
 	public void setFields(List<SpeciesBatchFieldCell> fields) {
 		this.fields = fields;
+	}
+
+	public String getTaxonConceptId() {
+		return taxonConceptId;
+	}
+
+	public void setTaxonConceptId(String taxonConceptId) {
+		this.taxonConceptId = taxonConceptId;
 	}
 }
