@@ -36,6 +36,7 @@ import com.strandls.activity.controller.ActivityServiceApi;
 import com.strandls.activity.pojo.Activity;
 import com.strandls.activity.pojo.CommentLoggingData;
 import com.strandls.activity.pojo.MailData;
+import com.strandls.activity.pojo.SpeciesActivityLogging;
 import com.strandls.activity.pojo.SpeciesMailData;
 import com.strandls.activity.pojo.UserGroupActivity;
 import com.strandls.activity.pojo.UserGroupMailData;
@@ -2203,7 +2204,12 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		}
 	}
 
-	public void handleSpeciesCreate(List<String> events) {
+	/**
+	 * Creates species pages from "name|taxonId" events (taxonomy batch upload)
+	 * and, when the uploader's Authorization header came with them, logs
+	 * "Created species" for each new page as that user.
+	 */
+	public void handleSpeciesCreate(List<String> events, String authHeader) {
 		List<Species> bulkSpecies = new ArrayList<>();
 		for (String create : events) {
 			if (create == null)
@@ -2227,9 +2233,37 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			Species species = new Species(null, taxonId, name, new Date(), new Date(), 0, 0L, false, null, false, null);
 			bulkSpecies.add(species);
 		}
-		List<Long> ids = speciesDao.saveAll(bulkSpecies).stream().map(Species::getId).collect(Collectors.toList());
+		List<Species> savedSpecies = speciesDao.saveAll(bulkSpecies);
+		List<Long> ids = savedSpecies.stream().map(Species::getId).collect(Collectors.toList());
 		speciesEsBulkCreate(ids);
+		logSpeciesCreated(savedSpecies, authHeader);
+	}
 
+	/** Same activity as the single species create screen, sent in bulk. */
+	private void logSpeciesCreated(List<Species> savedSpecies, String authHeader) {
+		if (savedSpecies == null || savedSpecies.isEmpty()) {
+			return;
+		}
+		if (authHeader == null || authHeader.isBlank()) {
+			logger.warn("Created {} species pages without a user token: no 'Created species' activity logged",
+					savedSpecies.size());
+			return;
+		}
+		List<SpeciesActivityLogging> activities = new ArrayList<>();
+		for (Species species : savedSpecies) {
+			if (species == null || species.getId() == null) {
+				continue;
+			}
+			SpeciesActivityLogging activity = new SpeciesActivityLogging();
+			activity.setActivityDescription("Created species");
+			activity.setActivityType("Created species");
+			activity.setActivityId(null);
+			activity.setRootObjectId(species.getId());
+			activity.setSubRootObjectId(species.getId());
+			activity.setRootObjectType("species");
+			activities.add(activity);
+		}
+		logActivity.logSpeciesActivitiesBulk(authHeader, activities);
 	}
 
 	private static final int SPECIES_ES_BATCH_SIZE = 100;

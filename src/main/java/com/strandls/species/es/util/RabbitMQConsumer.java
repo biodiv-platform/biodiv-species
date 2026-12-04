@@ -82,9 +82,17 @@ public class RabbitMQConsumer {
 			JsonNode node = objectMapper.readTree(message);
 
 			if (node.isArray()) {
+				// older message shape: no user, so no activity is logged
 				List<String> events = objectMapper.readValue(message, new TypeReference<List<String>>() {
 				});
-				speciesService.handleSpeciesCreate(events);
+				speciesService.handleSpeciesCreate(events, null);
+			} else if (node.has("creates")) {
+				// taxonomy batch upload: species pages to create, plus the uploader's token
+				List<String> events = objectMapper.convertValue(node.get("creates"),
+						new TypeReference<List<String>>() {
+						});
+				String authHeader = node.hasNonNull("authHeader") ? node.get("authHeader").asText() : null;
+				speciesService.handleSpeciesCreate(events, authHeader);
 			} else if (node.has("updates")) {
 				TaxonomyBulkUpdateRequest bulkRequest = objectMapper.readValue(message,
 						TaxonomyBulkUpdateRequest.class);
