@@ -28,6 +28,8 @@ public class SpeciesBatchPreviewResult {
 	private List<Reference> references = new ArrayList<>();
 	private List<SpeciesBatchFieldValue> fields = new ArrayList<>();
 	private List<SpeciesFieldUpdateData> fieldPayloads = new ArrayList<>();
+	/** Files from My Uploads added to the species page gallery on upload */
+	private List<SpeciesBatchMedia> media = new ArrayList<>();
 	private List<String> errors = new ArrayList<>();
 	private List<String> warnings = new ArrayList<>();
 
@@ -137,6 +139,14 @@ public class SpeciesBatchPreviewResult {
 
 	public void setFieldPayloads(List<SpeciesFieldUpdateData> fieldPayloads) {
 		this.fieldPayloads = fieldPayloads;
+	}
+
+	public List<SpeciesBatchMedia> getMedia() {
+		return media;
+	}
+
+	public void setMedia(List<SpeciesBatchMedia> media) {
+		this.media = media;
 	}
 
 	public List<String> getErrors() {

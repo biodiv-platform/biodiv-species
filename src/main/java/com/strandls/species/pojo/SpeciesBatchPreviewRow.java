@@ -21,6 +21,10 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * license and (optional) references</li>
  * <li>contributor, attribution, license: optional row-wide fallbacks, used only for a
  * field that leaves its own blank (sheets mapped the old way)</li>
+ * <li>media: optional files from the user's My Uploads, matched by name to the Media
+ * column; added to the species page gallery on upload</li>
+ * <li>mediaLicense, mediaContributor: license (name or id) and contributor of every
+ * media file of the row</li>
  * </ul>
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -37,6 +41,9 @@ public class SpeciesBatchPreviewRow {
 	private String language;
 	private String references;
 	private List<SpeciesBatchFieldCell> fields = new ArrayList<>();
+	private List<SpeciesBatchMedia> media = new ArrayList<>();
+	private String mediaLicense;
+	private String mediaContributor;
 
 	public SpeciesBatchPreviewRow() {
 		super();
@@ -112,6 +119,30 @@ public class SpeciesBatchPreviewRow {
 
 	public void setFields(List<SpeciesBatchFieldCell> fields) {
 		this.fields = fields;
+	}
+
+	public List<SpeciesBatchMedia> getMedia() {
+		return media;
+	}
+
+	public void setMedia(List<SpeciesBatchMedia> media) {
+		this.media = media;
+	}
+
+	public String getMediaLicense() {
+		return mediaLicense;
+	}
+
+	public void setMediaLicense(String mediaLicense) {
+		this.mediaLicense = mediaLicense;
+	}
+
+	public String getMediaContributor() {
+		return mediaContributor;
+	}
+
+	public void setMediaContributor(String mediaContributor) {
+		this.mediaContributor = mediaContributor;
 	}
 
 	public String getTaxonConceptId() {

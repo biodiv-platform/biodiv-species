@@ -27,6 +27,8 @@ public class SpeciesBatchUploadRow {
 	 * does, not to each species field.
 	 */
 	private List<Reference> references = new ArrayList<>();
+	/** Files from My Uploads (as previewed) added to the species page gallery */
+	private List<SpeciesBatchMedia> media = new ArrayList<>();
 
 	public SpeciesBatchUploadRow() {
 		super();
@@ -62,6 +64,14 @@ public class SpeciesBatchUploadRow {
 
 	public void setReferences(List<Reference> references) {
 		this.references = references;
+	}
+
+	public List<SpeciesBatchMedia> getMedia() {
+		return media;
+	}
+
+	public void setMedia(List<SpeciesBatchMedia> media) {
+		this.media = media;
 	}
 
 	public List<SpeciesBatchFieldValue> getFields() {

@@ -5,6 +5,7 @@ import java.util.Date;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +29,7 @@ import com.strandls.resource.controllers.LicenseControllerApi;
 import com.strandls.resource.controllers.ResourceServicesApi;
 import com.strandls.resource.pojo.License;
 import com.strandls.resource.pojo.Resource;
+import com.strandls.resource.pojo.ResourceData;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
 import com.strandls.species.dao.FieldHeaderDao;
@@ -43,6 +45,7 @@ import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
 import com.strandls.species.pojo.SpeciesBatchFieldCell;
 import com.strandls.species.pojo.SpeciesBatchFieldValue;
+import com.strandls.species.pojo.SpeciesBatchMedia;
 import com.strandls.species.pojo.SpeciesBatchPreviewRequest;
 import com.strandls.species.pojo.SpeciesBatchPreviewResult;
 import com.strandls.species.pojo.SpeciesBatchPreviewRow;
@@ -52,6 +55,7 @@ import com.strandls.species.pojo.SpeciesBatchUploadRow;
 import com.strandls.species.pojo.SpeciesCreateData;
 import com.strandls.species.pojo.SpeciesField;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
+import com.strandls.species.pojo.SpeciesResourcesPreData;
 import com.strandls.species.service.SpeciesBatchService;
 import com.strandls.species.service.SpeciesServices;
 import com.strandls.species.util.AppUtil;
@@ -204,6 +208,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		// Taxon id -> its species page, found or created by this upload, so every row of a
 		// taxon fills the same page and a page is created at most once
 		Map<Long, Long> taxonPages = new HashMap<>();
+		// Media of the saved rows, per page: added to each gallery once, after every row
+		Map<Long, List<SpeciesBatchMedia>> pageMedia = new LinkedHashMap<>();
+		Map<Long, List<SpeciesBatchUploadResult>> pageMediaRows = new HashMap<>();
 		List<SpeciesBatchUploadResult> results = new ArrayList<>();
 
 		for (SpeciesBatchUploadRow row : uploadRequest.getRows()) {
@@ -254,6 +261,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			}
 
 			// New entries always start as UNDER_CREATION, whatever was sent
+			if (row.getFieldPayloads() == null)
+				row.setFieldPayloads(new ArrayList<>());
 			row.getFieldPayloads().forEach(p -> p.setSfStatus(DEFAULT_STATUS));
 
 			try {
@@ -266,6 +275,10 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 				if (!addCommonReferences(request, page.getId(), row.getReferences(), pageReferences))
 					result.setMessage((created ? "New species page created. " : "")
 							+ "Species fields saved, but the common references couldn't be added");
+				if (row.getMedia() != null && !row.getMedia().isEmpty()) {
+					pageMedia.computeIfAbsent(page.getId(), id -> new ArrayList<>()).addAll(row.getMedia());
+					pageMediaRows.computeIfAbsent(page.getId(), id -> new ArrayList<>()).add(result);
+				}
 				//logRowActivity(request, authHeader, page, row, ids, mailData);
 			} catch (Exception e) {
 				logger.error("Batch upload failed for row {}: {}", row.getRowNumber(), e.getMessage());
@@ -274,11 +287,70 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			}
 		}
 
+		// Media: one gallery update per page, keeping the media the page already has
+		for (Map.Entry<Long, List<SpeciesBatchMedia>> entry : pageMedia.entrySet()) {
+			Long speciesId = entry.getKey();
+			if (!attachMedia(request, speciesId, entry.getValue())) {
+				for (SpeciesBatchUploadResult result : pageMediaRows.get(speciesId)) {
+					String message = result.getMessage();
+					result.setMessage((message == null ? "" : message + ". ")
+							+ "Species fields saved, but the media couldn't be added to the gallery");
+				}
+			}
+			// The gallery update changed the page (representative image); don't overwrite it below
+			pages.put(speciesId, speciesDao.findById(speciesId));
+		}
+
 		// Once per page, not once per field: last revised date, page cache, search index
 		for (Long speciesId : changedPages)
 			refreshPage(pages.get(speciesId));
 
 		return results;
+	}
+
+	/**
+	 * Adds media from the user's My Uploads to the species page gallery, with the same
+	 * service call as PUT on the page's gallery (the site's "edit gallery"). That call
+	 * replaces the whole gallery, so the page's current media are sent along unchanged.
+	 * A file already in the gallery or listed twice is added once. Returns false if
+	 * adding them failed; the gallery is then left as it was.
+	 */
+	private boolean attachMedia(HttpServletRequest request, Long speciesId, List<SpeciesBatchMedia> media) {
+		try {
+			// Read straight from the resource service: an error here must stop the update,
+			// or the gallery would be replaced by the new media alone
+			List<ResourceData> existing = resourceServices.getImageResource("SPECIES", speciesId.toString());
+
+			List<SpeciesResourcesPreData> gallery = new ArrayList<>();
+			Set<String> paths = new HashSet<>();
+			if (existing != null) {
+				for (ResourceData data : existing) {
+					Resource r = data == null ? null : data.getResource();
+					if (r == null)
+						continue;
+					gallery.add(new SpeciesResourcesPreData(r.getFileName(), r.getUrl(), r.getType(),
+							r.getDescription(), r.getRating(), r.getLicenseId(), r.getContributor(), null, null));
+					if (r.getFileName() != null)
+						paths.add(r.getFileName());
+				}
+			}
+
+			int added = 0;
+			for (SpeciesBatchMedia m : media) {
+				if (m == null || SpeciesBatchParser.isBlank(m.getPath()) || !paths.add(m.getPath()))
+					continue;
+				gallery.add(new SpeciesResourcesPreData(m.getPath(), null, m.getType(), null, 0, m.getLicenseId(),
+						m.getContributor(), null, null));
+				added++;
+			}
+			if (added == 0)
+				return true;
+
+			return speciesServices.updateSpciesResources(request, speciesId, gallery) != null;
+		} catch (Exception e) {
+			logger.error("Couldn't add media to species {}: {}", speciesId, e.getMessage());
+			return false;
+		}
 	}
 
 	/**
@@ -355,8 +427,11 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	private static String payloadProblem(SpeciesBatchUploadRow row) {
 		if (row.getTaxonConceptId() == null)
 			return "TaxonConceptId missing";
-		if (row.getFieldPayloads() == null || row.getFieldPayloads().isEmpty())
-			return "No species field values";
+		boolean hasMedia = row.getMedia() != null && !row.getMedia().isEmpty();
+		if ((row.getFieldPayloads() == null || row.getFieldPayloads().isEmpty()) && !hasMedia)
+			return "No species field values or media";
+		if (row.getFieldPayloads() == null)
+			return null;
 		for (SpeciesFieldUpdateData p : row.getFieldPayloads()) {
 			if (p == null || p.getFieldId() == null || SpeciesBatchParser.isBlank(p.getSfDescription()))
 				return "A species field or its content is missing";
@@ -487,6 +562,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		warnBadReferenceLinks(result.getReferences(), "", warnings);
 
 		resolveFields(row, result, lookups);
+		resolveMedia(row, result, lookups);
+		if (result.getFields().isEmpty() && result.getMedia().isEmpty())
+			warnings.add("No species field values or media in this row");
 
 		if (errors.isEmpty())
 			result.setFieldPayloads(buildPayloads(result));
@@ -684,8 +762,89 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 			result.getFields().add(resolveFieldDetails(row, result, value, field.label, lookups));
 		}
-		if (result.getFields().isEmpty())
-			result.getWarnings().add("No species field values in this row");
+	}
+
+	// ---- media -------------------------------------------------------------
+
+	/**
+	 * The row's media files: each must be in the user's My Uploads (the UI matched the
+	 * names and sent their paths) and be an image, video or audio file. Every file of the
+	 * row gets the row's media license (required when there is media) and contributor.
+	 * A file can go to one species page only: once added, it moves out of My Uploads.
+	 */
+	private void resolveMedia(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
+		List<SpeciesBatchMedia> cells = row.getMedia() == null ? new ArrayList<>() : row.getMedia();
+		if (cells.isEmpty())
+			return;
+		List<String> errors = result.getErrors();
+		List<String> warnings = result.getWarnings();
+
+		Long licenseId = null;
+		String licenseName = null;
+		License license = resolveLicense(row.getMediaLicense(), "Media: ", errors, lookups);
+		if (license != null) {
+			licenseId = license.getId();
+			licenseName = license.getName();
+		}
+		String contributor = SpeciesBatchParser.trim(row.getMediaContributor());
+
+		String pageKey = result.getSpeciesId() != null ? String.valueOf(result.getSpeciesId())
+				: result.getTaxonConceptId() != null ? "taxon-" + result.getTaxonConceptId() : null;
+		Set<String> seen = new HashSet<>();
+
+		for (SpeciesBatchMedia cell : cells) {
+			if (cell == null || SpeciesBatchParser.isBlank(cell.getName()))
+				continue;
+			String name = cell.getName().trim();
+			if (Boolean.TRUE.equals(cell.getUploading())) {
+				errors.add("Media \"" + name + "\" is still uploading; wait for it in the Media uploader, then check again");
+				continue;
+			}
+			if (SpeciesBatchParser.isBlank(cell.getPath())) {
+				errors.add("Media \"" + name + "\" isn't in My Uploads; add it in the Media uploader tab");
+				continue;
+			}
+			String type = mediaType(cell.getType());
+			if (type == null) {
+				errors.add("Media \"" + name + "\" isn't an image, video or audio file");
+				continue;
+			}
+			String path = cell.getPath().trim();
+			if (!seen.add(path)) {
+				warnings.add("Media \"" + name + "\" is listed more than once; it is added once");
+				continue;
+			}
+			if (pageKey != null) {
+				MediaUse first = lookups.mediaUses.putIfAbsent(path, new MediaUse(pageKey, result.getRowNumber()));
+				if (first != null && !first.rowNumber.equals(result.getRowNumber())) {
+					if (!first.pageKey.equals(pageKey)) {
+						errors.add("Media \"" + name + "\" is also used in row " + first.rowNumber
+								+ " for another species page; a file can go to one page only");
+						continue;
+					}
+					warnings.add("Media \"" + name + "\" is also listed in row " + first.rowNumber
+							+ " for this page; it is added once");
+					continue;
+				}
+			}
+
+			SpeciesBatchMedia media = new SpeciesBatchMedia();
+			media.setName(name);
+			media.setPath(path);
+			media.setType(type);
+			media.setLicenseId(licenseId);
+			media.setLicenseName(licenseName);
+			media.setContributor(contributor.isEmpty() ? null : contributor);
+			result.getMedia().add(media);
+		}
+	}
+
+	/** The mime type if it is an image, video or audio type (as My Uploads reports it), else null */
+	private static String mediaType(String type) {
+		String t = SpeciesBatchParser.trim(type).toLowerCase(Locale.ROOT);
+		if (t.startsWith("image") || t.startsWith("video") || t.startsWith("audio"))
+			return t;
+		return null;
 	}
 
 	/**
@@ -770,6 +929,17 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		}
 	}
 
+	/** First row of a request that uses a media file, and its species page */
+	private static class MediaUse {
+		private final String pageKey;
+		private final Integer rowNumber;
+
+		MediaUse(String pageKey, Integer rowNumber) {
+			this.pageKey = pageKey;
+			this.rowNumber = rowNumber;
+		}
+	}
+
 	private static class UserLookup {
 		private final SpeciesBatchContributor contributor;
 		private final boolean failed;
@@ -788,6 +958,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		private final Map<Long, Set<String>> filledFields = new HashMap<>();
 		/** "speciesId:fieldId:languageId" -> first sheet row that fills it, across this request */
 		private final Map<String, Integer> sheetEntries = new HashMap<>();
+		/** My Uploads path -> first row (and its page) that uses it, across this request */
+		private final Map<String, MediaUse> mediaUses = new HashMap<>();
 		private final Map<Long, FieldInfo> fields = new HashMap<>();
 		private final Map<Long, Optional<String>> taxa = new HashMap<>();
 		private final Map<Long, Optional<Species>> pages = new HashMap<>();
