@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -21,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.pac4j.core.profile.CommonProfile;
 import org.slf4j.Logger;
@@ -34,6 +36,7 @@ import com.strandls.activity.controller.ActivityServiceApi;
 import com.strandls.activity.pojo.Activity;
 import com.strandls.activity.pojo.CommentLoggingData;
 import com.strandls.activity.pojo.MailData;
+import com.strandls.activity.pojo.SpeciesActivityLogging;
 import com.strandls.activity.pojo.SpeciesMailData;
 import com.strandls.activity.pojo.UserGroupActivity;
 import com.strandls.activity.pojo.UserGroupMailData;
@@ -45,6 +48,8 @@ import com.strandls.esmodule.controllers.EsServicesApi;
 import com.strandls.esmodule.pojo.MapDocument;
 import com.strandls.esmodule.pojo.ObservationInfo;
 import com.strandls.esmodule.pojo.ObservationMapInfo;
+import com.strandls.esmodule.pojo.TaxonomyBulkUpdateData;
+import com.strandls.esmodule.pojo.TaxonomyBulkUpdateRequest;
 import com.strandls.esmodule.pojo.TaxonomyUpdateData;
 import com.strandls.observation.controller.ObservationServiceApi;
 import com.strandls.resource.controllers.ResourceServicesApi;
@@ -64,6 +69,7 @@ import com.strandls.species.dao.SpeciesFieldContributorDao;
 import com.strandls.species.dao.SpeciesFieldDao;
 import com.strandls.species.dao.SpeciesFieldLicenseDao;
 import com.strandls.species.dao.SpeciesFieldUserDao;
+import com.strandls.species.es.util.ESUpdate;
 import com.strandls.species.es.util.SpeciesIndex;
 import com.strandls.species.pojo.Contributor;
 import com.strandls.species.pojo.FieldCreateData;
@@ -143,6 +149,9 @@ public class SpeciesServiceImpl implements SpeciesServices {
 
 	@Inject
 	private Headers headers;
+	
+	@Inject
+	private ESUpdate esUpdate;
 
 //	Injection of Dao
 
@@ -392,7 +401,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		for (Field field : obj.getClass().getDeclaredFields()) {
 			if (Modifier.isStatic(field.getModifiers())) {
 				continue;
-        	}
+			}
 			field.setAccessible(true);
 			try {
 				Object value = field.get(obj);
@@ -2119,7 +2128,8 @@ public class SpeciesServiceImpl implements SpeciesServices {
 						speciesFieldDao.mergeSpeciesFields(speciesIds, mergeId);
 						referenceDao.mergeReferencesBySpeciesIds(speciesIds, mergeId);
 						resourceServices.mergeResources(mergeId.toString(), speciesIds);
-						traitService.merge(mergeId.toString(), speciesIds);;
+						traitService.merge(mergeId.toString(), speciesIds);
+						;
 					}
 					ESSpeciesUpdate(mergeId);
 				} catch (ApiException | com.strandls.resource.ApiException | com.strandls.traits.ApiException e) {
@@ -2148,6 +2158,176 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		} catch (Exception e) {
 			logger.error("Exception in async update: {}", e.getMessage(), e);
 		}
+	}
+
+	public void handleBulkTaxonUpdate(TaxonomyBulkUpdateRequest updateData) {
+		List<Species> species = speciesDao.findByTaxonIds(updateData.getRecoIds());
+		Map<Long, Species> spMapping = new HashMap<>();
+		List<Long> speciesIds = new ArrayList<>();
+		List<Long> newIds = new ArrayList<>();
+		List<String> newSpeciesMapping = new ArrayList<>();
+		for (Species sp : species) {
+			spMapping.put(sp.getTaxonConceptId(), sp);
+		}
+		for (TaxonomyBulkUpdateData update : updateData.getUpdates()) {
+			if (spMapping.containsKey(update.getTargetId())) {
+				Species sp = spMapping.get(update.getTargetId());
+				if (update.getName() != null) {
+					sp.setTitle(update.getName());
+					sp = speciesDao.update(sp);
+					update.setSpeciesId(sp.getId());
+					update.setTitle(sp.getTitle());
+				}
+				if (update.getNewId()!=null) {
+					newIds.add(update.getNewId());
+				}
+				update.setRecoId(spMapping.get(update.getTargetId()).getId());
+				speciesIds.add(spMapping.get(update.getTargetId()).getId());
+			}
+		}
+		List<Species> newSpecies = speciesDao.findByTaxonIds(newIds);
+		List<Long> newSpeciesIds = new ArrayList<>();
+		for (Species sp : newSpecies) {
+			newSpeciesIds.add(sp.getId());
+			newSpeciesMapping.add(sp.getId()+"#"+sp.getTaxonConceptId());
+		}
+		List<Long> d = Stream.concat(speciesIds.stream(), newSpeciesIds.stream()).toList();
+		cacheConfig.invalidateSpeciesCache(d);
+		try {
+			esUpdate.esBulkTaxonUpload(newSpeciesMapping);
+			esService.updateBulkSpecies(updateData);
+			
+		} catch (com.strandls.esmodule.ApiException e) {
+			logger.error("Exception in es update: {}", e.getMessage(), e);
+		} catch (Exception e) {
+			logger.error("Exception in async update: {}", e.getMessage(), e);
+		}
+	}
+
+	/**
+	 * Creates species pages from "name|taxonId" events (taxonomy batch upload)
+	 * and, when the uploader's Authorization header came with them, logs
+	 * "Created species" for each new page as that user.
+	 */
+	public void handleSpeciesCreate(List<String> events, String authHeader) {
+		List<Species> bulkSpecies = new ArrayList<>();
+		for (String create : events) {
+			if (create == null)
+				continue;
+
+			int sep = create.lastIndexOf('|');
+			if (sep <= 0 || sep == create.length() - 1) {
+				logger.error("Malformed species create event (expected 'name|taxonId'): {}", create);
+				continue;
+			}
+
+			String name = create.substring(0, sep).trim();
+			long taxonId;
+			try {
+				taxonId = Long.parseLong(create.substring(sep + 1).trim());
+			} catch (NumberFormatException e) {
+				logger.error("Invalid taxon id in species create event: {}", create, e);
+				continue;
+			}
+
+			Species species = new Species(null, taxonId, name, new Date(), new Date(), 0, 0L, false, null, false, null);
+			bulkSpecies.add(species);
+		}
+		List<Species> savedSpecies = speciesDao.saveAll(bulkSpecies);
+		List<Long> ids = savedSpecies.stream().map(Species::getId).collect(Collectors.toList());
+		speciesEsBulkCreate(ids);
+		logSpeciesCreated(savedSpecies, authHeader);
+	}
+
+	/** Same activity as the single species create screen, sent in bulk. */
+	private void logSpeciesCreated(List<Species> savedSpecies, String authHeader) {
+		if (savedSpecies == null || savedSpecies.isEmpty()) {
+			return;
+		}
+		if (authHeader == null || authHeader.isBlank()) {
+			logger.warn("Created {} species pages without a user token: no 'Created species' activity logged",
+					savedSpecies.size());
+			return;
+		}
+		List<SpeciesActivityLogging> activities = new ArrayList<>();
+		for (Species species : savedSpecies) {
+			if (species == null || species.getId() == null) {
+				continue;
+			}
+			SpeciesActivityLogging activity = new SpeciesActivityLogging();
+			activity.setActivityDescription("Created species");
+			activity.setActivityType("Created species");
+			activity.setActivityId(null);
+			activity.setRootObjectId(species.getId());
+			activity.setSubRootObjectId(species.getId());
+			activity.setRootObjectType("species");
+			activities.add(activity);
+		}
+		logActivity.logSpeciesActivitiesBulk(authHeader, activities);
+	}
+
+	private static final int SPECIES_ES_BATCH_SIZE = 100;
+
+	public void speciesEsBulkCreate(List<Long> speciesIds) {
+		if (speciesIds == null || speciesIds.isEmpty()) {
+			return;
+		}
+		logger.info("Species ES bulk upload started for {} ids", speciesIds.size());
+
+		// Deduplicate, keep order
+		List<Long> uniqueIds = new ArrayList<>(new LinkedHashSet<>(speciesIds));
+
+		int indexed = 0;
+		List<Long> skipped = new ArrayList<>();
+
+		for (int start = 0; start < uniqueIds.size(); start += SPECIES_ES_BATCH_SIZE) {
+			List<Long> batch = uniqueIds.subList(start, Math.min(start + SPECIES_ES_BATCH_SIZE, uniqueIds.size()));
+			List<Map<String, Object>> bulkEsDoc = new ArrayList<>();
+
+			for (Long speciesId : batch) {
+				try {
+					ShowSpeciesPage showData = showSpeciesPage(speciesId);
+					if (showData == null) {
+						// deleted species, or showSpeciesPage hit an error (it logs its own)
+						skipped.add(speciesId);
+						continue;
+					}
+					bulkEsDoc.add(toSpeciesEsMap(showData, speciesId));
+				} catch (Exception e) {
+					logger.error("Failed to build ES document for species {}", speciesId, e);
+					skipped.add(speciesId);
+				}
+			}
+
+			if (!bulkEsDoc.isEmpty()) {
+				try {
+					esService.bulkUpload(SpeciesIndex.INDEX.getValue(), SpeciesIndex.TYPE.getValue(), bulkEsDoc);
+					indexed += bulkEsDoc.size();
+				} catch (Exception e) {
+					logger.error("ES bulk upload failed for species batch {}", batch, e);
+					skipped.addAll(batch);
+				}
+			}
+		}
+
+		logger.info("Species ES bulk upload completed: {} indexed, {} skipped {}", indexed, skipped.size(), skipped);
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> toSpeciesEsMap(ShowSpeciesPage showData, Long speciesId) {
+		ObjectNode rootNode = om.valueToTree(showData);
+
+		// Same cleanup as speciesEsUpdate
+		TaxonomyDefinition td = showData.getTaxonomyDefinition();
+		JsonNode tdNode = rootNode.get("taxonomyDefinition");
+		if (td != null && td.getDefaultHierarchy() != null && !td.getDefaultHierarchy().isEmpty()
+				&& tdNode instanceof ObjectNode) {
+			((ObjectNode) tdNode).putNull("defaultHierarchy");
+		}
+
+		Map<String, Object> doc = om.convertValue(rootNode, Map.class);
+		doc.putIfAbsent("id", speciesId);
+		return doc;
 	}
 
 }
