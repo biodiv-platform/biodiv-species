@@ -47,10 +47,11 @@ public class RabbitMQConsumer {
 
 	/**
 	 * Subscribes the consumer and, since topology recovery is disabled on the
-	 * shared {@link Connection} (see {@link com.strandls.species.RabbitMqConnection}),
-	 * re-subscribes it itself whenever the connection recovers from a drop -
-	 * the broker forgets consumer registrations on disconnect, so this is a
-	 * plain re-subscribe rather than a duplicate.
+	 * shared {@link Connection} (see
+	 * {@link com.strandls.species.RabbitMqConnection}), re-subscribes it itself
+	 * whenever the connection recovers from a drop - the broker forgets consumer
+	 * registrations on disconnect, so this is a plain re-subscribe rather than a
+	 * duplicate.
 	 */
 	public void startConsuming() throws Exception {
 		listenToTaxonomyEvents();
@@ -82,15 +83,12 @@ public class RabbitMQConsumer {
 			JsonNode node = objectMapper.readTree(message);
 
 			if (node.isArray()) {
-				// older message shape: no user, so no activity is logged
 				List<String> events = objectMapper.readValue(message, new TypeReference<List<String>>() {
 				});
 				speciesService.handleSpeciesCreate(events, null);
 			} else if (node.has("creates")) {
-				// taxonomy batch upload: species pages to create, plus the uploader's token
-				List<String> events = objectMapper.convertValue(node.get("creates"),
-						new TypeReference<List<String>>() {
-						});
+				List<String> events = objectMapper.convertValue(node.get("creates"), new TypeReference<List<String>>() {
+				});
 				String authHeader = node.hasNonNull("authHeader") ? node.get("authHeader").asText() : null;
 				speciesService.handleSpeciesCreate(events, authHeader);
 			} else if (node.has("updates")) {

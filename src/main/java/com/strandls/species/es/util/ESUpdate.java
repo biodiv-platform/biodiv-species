@@ -1,19 +1,15 @@
 package com.strandls.species.es.util;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.strandls.esmodule.ApiException;
 import com.strandls.esmodule.controllers.EsServicesApi;
-import com.strandls.species.pojo.ShowSpeciesPage;
 import com.strandls.taxonomy.controllers.TaxonomyServicesApi;
 import com.strandls.taxonomy.pojo.TaxonomicNames;
 import com.strandls.userGroup.controller.UserGroupServiceApi;
@@ -86,7 +82,6 @@ public class ESUpdate {
 
 				try {
 					names = taxonomyService.getNames(id.split("#")[1]);
-					System.out.println(names);
 				} catch (com.strandls.taxonomy.ApiException e) {
 					logger.error(e.getMessage());
 				}

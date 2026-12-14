@@ -30,7 +30,6 @@ public class LogActivities {
 
 	private final Logger logger = LoggerFactory.getLogger(LogActivities.class);
 
-	/** Activities per bulk request (the activity service accepts at most 1000). */
 	public static final int BULK_SIZE = 1000;
 
 	public void LogActivity(String authHeader, String activityDescription, Long rootObjectId, Long subRootObjectId,
@@ -54,18 +53,13 @@ public class LogActivities {
 
 	}
 
-
-	/**
-	 * Sends the activities to the activity service's species bulk endpoint,
-	 * {@value #BULK_SIZE} per request. A request that fails is logged and the rest
-	 * are still sent.
-	 */
 	public void logSpeciesActivitiesBulk(String authHeader, List<SpeciesActivityLogging> activities) {
 		if (activities == null || activities.isEmpty()) {
 			return;
 		}
 		for (int from = 0; from < activities.size(); from += BULK_SIZE) {
-			List<SpeciesActivityLogging> batch = activities.subList(from, Math.min(from + BULK_SIZE, activities.size()));
+			List<SpeciesActivityLogging> batch = activities.subList(from,
+					Math.min(from + BULK_SIZE, activities.size()));
 			try {
 				activityService = headers.addActivityHeader(activityService, authHeader);
 				Integer saved = activityService.logSpeciesActivitiesBulk(batch);

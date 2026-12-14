@@ -74,34 +74,31 @@ public class CacheConfig {
 			logger.info("Invalidated {} cache entries for species: {}", invalidatedCount, speciesId);
 		}
 	}
-	
+
 	public void invalidateSpeciesCache(List<Long> speciesIds) {
-	    if (speciesIds == null || speciesIds.isEmpty()) {
-	        return;
-	    }
+		if (speciesIds == null || speciesIds.isEmpty()) {
+			return;
+		}
 
-	    Set<String> baseKeys = speciesIds.stream()
-	            .filter(Objects::nonNull)
-	            .map(id -> "species:" + id)
-	            .collect(Collectors.toSet());
+		Set<String> baseKeys = speciesIds.stream().filter(Objects::nonNull).map(id -> "species:" + id)
+				.collect(Collectors.toSet());
 
-	    List<String> keysToInvalidate = speciesPageCache.asMap().keySet().stream()
-	            .filter(key -> matchesAny(key, baseKeys))
-	            .collect(Collectors.toList());
+		List<String> keysToInvalidate = speciesPageCache.asMap().keySet().stream()
+				.filter(key -> matchesAny(key, baseKeys)).collect(Collectors.toList());
 
-	    speciesPageCache.invalidateAll(keysToInvalidate);
+		speciesPageCache.invalidateAll(keysToInvalidate);
 
-	    if (!keysToInvalidate.isEmpty()) {
-	        logger.info("Invalidated {} cache entries for species: {}", keysToInvalidate.size(), speciesIds);
-	    }
+		if (!keysToInvalidate.isEmpty()) {
+			logger.info("Invalidated {} cache entries for species: {}", keysToInvalidate.size(), speciesIds);
+		}
 	}
 
 	private boolean matchesAny(String key, Set<String> baseKeys) {
-	    if (baseKeys.contains(key)) {
-	        return true;
-	    }
-	    int idx = key.indexOf(':', "species:".length());
-	    return idx > 0 && baseKeys.contains(key.substring(0, idx));
+		if (baseKeys.contains(key)) {
+			return true;
+		}
+		int idx = key.indexOf(':', "species:".length());
+		return idx > 0 && baseKeys.contains(key.substring(0, idx));
 	}
 
 	/**

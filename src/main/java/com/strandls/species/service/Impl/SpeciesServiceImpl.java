@@ -149,7 +149,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 
 	@Inject
 	private Headers headers;
-	
+
 	@Inject
 	private ESUpdate esUpdate;
 
@@ -2178,7 +2178,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 					update.setSpeciesId(sp.getId());
 					update.setTitle(sp.getTitle());
 				}
-				if (update.getNewId()!=null) {
+				if (update.getNewId() != null) {
 					newIds.add(update.getNewId());
 				}
 				update.setRecoId(spMapping.get(update.getTargetId()).getId());
@@ -2189,14 +2189,14 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		List<Long> newSpeciesIds = new ArrayList<>();
 		for (Species sp : newSpecies) {
 			newSpeciesIds.add(sp.getId());
-			newSpeciesMapping.add(sp.getId()+"#"+sp.getTaxonConceptId());
+			newSpeciesMapping.add(sp.getId() + "#" + sp.getTaxonConceptId());
 		}
 		List<Long> d = Stream.concat(speciesIds.stream(), newSpeciesIds.stream()).toList();
 		cacheConfig.invalidateSpeciesCache(d);
 		try {
 			esUpdate.esBulkTaxonUpload(newSpeciesMapping);
 			esService.updateBulkSpecies(updateData);
-			
+
 		} catch (com.strandls.esmodule.ApiException e) {
 			logger.error("Exception in es update: {}", e.getMessage(), e);
 		} catch (Exception e) {
@@ -2204,11 +2204,6 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		}
 	}
 
-	/**
-	 * Creates species pages from "name|taxonId" events (taxonomy batch upload)
-	 * and, when the uploader's Authorization header came with them, logs
-	 * "Created species" for each new page as that user.
-	 */
 	public void handleSpeciesCreate(List<String> events, String authHeader) {
 		List<Species> bulkSpecies = new ArrayList<>();
 		for (String create : events) {
@@ -2239,7 +2234,6 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		logSpeciesCreated(savedSpecies, authHeader);
 	}
 
-	/** Same activity as the single species create screen, sent in bulk. */
 	private void logSpeciesCreated(List<Species> savedSpecies, String authHeader) {
 		if (savedSpecies == null || savedSpecies.isEmpty()) {
 			return;
@@ -2274,7 +2268,6 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		}
 		logger.info("Species ES bulk upload started for {} ids", speciesIds.size());
 
-		// Deduplicate, keep order
 		List<Long> uniqueIds = new ArrayList<>(new LinkedHashSet<>(speciesIds));
 
 		int indexed = 0;
@@ -2288,7 +2281,6 @@ public class SpeciesServiceImpl implements SpeciesServices {
 				try {
 					ShowSpeciesPage showData = showSpeciesPage(speciesId);
 					if (showData == null) {
-						// deleted species, or showSpeciesPage hit an error (it logs its own)
 						skipped.add(speciesId);
 						continue;
 					}
@@ -2317,7 +2309,6 @@ public class SpeciesServiceImpl implements SpeciesServices {
 	private Map<String, Object> toSpeciesEsMap(ShowSpeciesPage showData, Long speciesId) {
 		ObjectNode rootNode = om.valueToTree(showData);
 
-		// Same cleanup as speciesEsUpdate
 		TaxonomyDefinition td = showData.getTaxonomyDefinition();
 		JsonNode tdNode = rootNode.get("taxonomyDefinition");
 		if (td != null && td.getDefaultHierarchy() != null && !td.getDefaultHierarchy().isEmpty()
