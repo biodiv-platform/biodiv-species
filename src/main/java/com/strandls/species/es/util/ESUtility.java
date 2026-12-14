@@ -172,8 +172,8 @@ public class ESUtility {
 			if (!references.isEmpty()) {
 				for (Object o : references) {
 					String result = o.toString().toLowerCase();
-					andMatchPhraseQueries
-							.add(assignAndMatchPhrase(SpeciesIndex.FIELD_REFERENCES.getValue(), result, null));
+					andMatchPhraseQueries.add(assignAndMatchPhrase(SpeciesIndex.FIELD_REFERENCES.getValue(), result,
+							SpeciesIndex.FIELD_DATA.getValue()));
 				}
 			}
 
@@ -182,14 +182,15 @@ public class ESUtility {
 			if (!attribution.isEmpty()) {
 				for (Object o : attribution) {
 					String result = o.toString().toLowerCase();
-					andMatchPhraseQueries
-							.add(assignAndMatchPhrase(SpeciesIndex.FIELD_ATTRIBUTION.getValue(), result, null));
+					andMatchPhraseQueries.add(assignAndMatchPhrase(SpeciesIndex.FIELD_ATTRIBUTION.getValue(), result,
+							SpeciesIndex.FIELD_DATA.getValue()));
 				}
 			}
 //			contributor browser 
 			List<Object> contributor = cSTSOT(userId);
 			if (!contributor.isEmpty()) {
-				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.FIELD_CONTRIBUTOR.getValue(), contributor, null));
+				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.FIELD_CONTRIBUTOR.getValue(), contributor,
+						SpeciesIndex.FIELD_DATA.getValue()));
 			}
 
 //			common name
