@@ -21,6 +21,9 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -2161,8 +2164,13 @@ public class SpeciesServiceImpl implements SpeciesServices {
 	}
 
 	public void handleBulkTaxonUpdate(TaxonomyBulkUpdateRequest updateData) {
-		List<Species> species = speciesDao.findByTaxonIds(updateData.getRecoIds());
+		if (updateData == null || updateData.getUpdates() == null || updateData.getUpdates().isEmpty()) {
+			logger.warn("Bulk taxon update without any updates, skipping it");
+			return;
+		}
+		List<Species> species = findActiveSpeciesByTaxonIds(updateData.getRecoIds());
 		Map<Long, Species> spMapping = new HashMap<>();
+		Set<Long> changedTaxonIds = new HashSet<>();
 		List<Long> speciesIds = new ArrayList<>();
 		List<Long> newIds = new ArrayList<>();
 		List<String> newSpeciesMapping = new ArrayList<>();
@@ -2170,10 +2178,20 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			spMapping.put(sp.getTaxonConceptId(), sp);
 		}
 		for (TaxonomyBulkUpdateData update : updateData.getUpdates()) {
+			if (update == null) {
+				continue;
+			}
+			if (update.getTargetId() != null) {
+				changedTaxonIds.add(update.getTargetId());
+			}
+			if (update.getNewId() != null) {
+				changedTaxonIds.add(update.getNewId());
+			}
 			if (spMapping.containsKey(update.getTargetId())) {
 				Species sp = spMapping.get(update.getTargetId());
 				if (update.getName() != null) {
 					sp.setTitle(update.getName());
+					sp.setLastUpdated(new Date());
 					sp = speciesDao.update(sp);
 					update.setSpeciesId(sp.getId());
 					update.setTitle(sp.getTitle());
@@ -2185,14 +2203,12 @@ public class SpeciesServiceImpl implements SpeciesServices {
 				speciesIds.add(spMapping.get(update.getTargetId()).getId());
 			}
 		}
-		List<Species> newSpecies = speciesDao.findByTaxonIds(newIds);
+		List<Species> newSpecies = findActiveSpeciesByTaxonIds(newIds);
 		List<Long> newSpeciesIds = new ArrayList<>();
 		for (Species sp : newSpecies) {
 			newSpeciesIds.add(sp.getId());
 			newSpeciesMapping.add(sp.getId() + "#" + sp.getTaxonConceptId());
 		}
-		List<Long> d = Stream.concat(speciesIds.stream(), newSpeciesIds.stream()).toList();
-		cacheConfig.invalidateSpeciesCache(d);
 		try {
 			esUpdate.esBulkTaxonUpload(newSpeciesMapping);
 			esService.updateBulkSpecies(updateData);
@@ -2201,11 +2217,26 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			logger.error("Exception in es update: {}", e.getMessage(), e);
 		} catch (Exception e) {
 			logger.error("Exception in async update: {}", e.getMessage(), e);
+		} finally {
+			// After the ES calls, so that pages are not re-cached from the old documents
+			cacheConfig.invalidateSpeciesCache(Stream.concat(speciesIds.stream(), newSpeciesIds.stream()).toList());
+			// Also child species (breadcrumbs) and the old and new accepted names (synonyms)
+			cacheConfig.invalidatePagesShowingTaxa(changedTaxonIds);
 		}
 	}
 
+	private List<Species> findActiveSpeciesByTaxonIds(List<Long> taxonIds) {
+		return speciesDao.findByTaxonIds(taxonIds).stream().filter(sp -> !Boolean.TRUE.equals(sp.getIsDeleted()))
+				.collect(Collectors.toList());
+	}
+
 	public void handleSpeciesCreate(List<String> events, String authHeader) {
-		List<Species> bulkSpecies = new ArrayList<>();
+		if (events == null || events.isEmpty()) {
+			logger.warn("Species create event without any species, skipping it");
+			return;
+		}
+		// Keyed by taxon id, so a taxon repeated in the event gets one page
+		Map<Long, String> titleByTaxonId = new LinkedHashMap<>();
 		for (String create : events) {
 			if (create == null)
 				continue;
@@ -2217,6 +2248,10 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			}
 
 			String name = create.substring(0, sep).trim();
+			if (name.isEmpty()) {
+				logger.error("Species create event without a name: {}", create);
+				continue;
+			}
 			long taxonId;
 			try {
 				taxonId = Long.parseLong(create.substring(sep + 1).trim());
@@ -2225,9 +2260,18 @@ public class SpeciesServiceImpl implements SpeciesServices {
 				continue;
 			}
 
-			Species species = new Species(null, taxonId, name, new Date(), new Date(), 0, 0L, false, null, false, null);
-			bulkSpecies.add(species);
+			titleByTaxonId.putIfAbsent(taxonId, name);
 		}
+
+		List<Long> existingTaxonIds = speciesDao.findTaxonIdsWithSpecies(new ArrayList<>(titleByTaxonId.keySet()));
+		if (!existingTaxonIds.isEmpty()) {
+			logger.info("Species pages already exist for taxa {}, not creating them again", existingTaxonIds);
+			titleByTaxonId.keySet().removeAll(existingTaxonIds);
+		}
+
+		List<Species> bulkSpecies = new ArrayList<>();
+		titleByTaxonId.forEach((taxonId, name) -> bulkSpecies
+				.add(new Species(null, taxonId, name, new Date(), new Date(), 0, 0L, false, null, false, null)));
 		List<Species> savedSpecies = speciesDao.saveAll(bulkSpecies);
 		List<Long> ids = savedSpecies.stream().map(Species::getId).collect(Collectors.toList());
 		speciesEsBulkCreate(ids);
@@ -2261,6 +2305,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 	}
 
 	private static final int SPECIES_ES_BATCH_SIZE = 100;
+	private static final int SPECIES_ES_THREADS = 8;
 
 	public void speciesEsBulkCreate(List<Long> speciesIds) {
 		if (speciesIds == null || speciesIds.isEmpty()) {
@@ -2273,36 +2318,56 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		int indexed = 0;
 		List<Long> skipped = new ArrayList<>();
 
-		for (int start = 0; start < uniqueIds.size(); start += SPECIES_ES_BATCH_SIZE) {
-			List<Long> batch = uniqueIds.subList(start, Math.min(start + SPECIES_ES_BATCH_SIZE, uniqueIds.size()));
-			List<Map<String, Object>> bulkEsDoc = new ArrayList<>();
+		// Each page takes about ten calls to other services, so build them in parallel
+		ExecutorService executor = Executors.newFixedThreadPool(Math.min(SPECIES_ES_THREADS, uniqueIds.size()));
+		try {
+			for (int start = 0; start < uniqueIds.size(); start += SPECIES_ES_BATCH_SIZE) {
+				List<Long> batch = uniqueIds.subList(start, Math.min(start + SPECIES_ES_BATCH_SIZE, uniqueIds.size()));
 
-			for (Long speciesId : batch) {
-				try {
-					ShowSpeciesPage showData = showSpeciesPage(speciesId);
-					if (showData == null) {
+				Map<Long, CompletableFuture<Map<String, Object>>> pending = new LinkedHashMap<>();
+				for (Long speciesId : batch) {
+					pending.put(speciesId,
+							CompletableFuture.supplyAsync(() -> buildSpeciesEsDoc(speciesId), executor));
+				}
+
+				List<Long> builtIds = new ArrayList<>();
+				List<Map<String, Object>> bulkEsDoc = new ArrayList<>();
+				pending.forEach((speciesId, future) -> {
+					Map<String, Object> doc = future.join();
+					if (doc == null) {
 						skipped.add(speciesId);
-						continue;
+					} else {
+						builtIds.add(speciesId);
+						bulkEsDoc.add(doc);
 					}
-					bulkEsDoc.add(toSpeciesEsMap(showData, speciesId));
-				} catch (Exception e) {
-					logger.error("Failed to build ES document for species {}", speciesId, e);
-					skipped.add(speciesId);
-				}
-			}
+				});
 
-			if (!bulkEsDoc.isEmpty()) {
-				try {
-					esService.bulkUpload(SpeciesIndex.INDEX.getValue(), SpeciesIndex.TYPE.getValue(), bulkEsDoc);
-					indexed += bulkEsDoc.size();
-				} catch (Exception e) {
-					logger.error("ES bulk upload failed for species batch {}", batch, e);
-					skipped.addAll(batch);
+				if (!bulkEsDoc.isEmpty()) {
+					try {
+						esService.bulkUpload(SpeciesIndex.INDEX.getValue(), SpeciesIndex.TYPE.getValue(), bulkEsDoc);
+						indexed += bulkEsDoc.size();
+					} catch (Exception e) {
+						logger.error("ES bulk upload failed for species {}", builtIds, e);
+						skipped.addAll(builtIds);
+					}
 				}
 			}
+		} finally {
+			executor.shutdown();
 		}
 
 		logger.info("Species ES bulk upload completed: {} indexed, {} skipped {}", indexed, skipped.size(), skipped);
+	}
+
+	/** The ES document of a species, or null if it could not be built. */
+	private Map<String, Object> buildSpeciesEsDoc(Long speciesId) {
+		try {
+			ShowSpeciesPage showData = showSpeciesPage(speciesId);
+			return showData != null ? toSpeciesEsMap(showData, speciesId) : null;
+		} catch (Exception e) {
+			logger.error("Failed to build ES document for species {}", speciesId, e);
+			return null;
+		}
 	}
 
 	@SuppressWarnings("unchecked")

@@ -65,6 +65,21 @@ public class SpeciesDao extends AbstractDAO<Species, Long> {
 		return result;
 	}
 
+	/**
+	 * Which of the given taxa already have a species page, deleted pages included.
+	 * Throws if the lookup fails: an empty result would read as "no pages exist"
+	 * and lead to duplicates.
+	 */
+	public List<Long> findTaxonIdsWithSpecies(List<Long> taxonIds) {
+		if (taxonIds == null || taxonIds.isEmpty()) {
+			return new ArrayList<>();
+		}
+		String qry = "select distinct taxonConceptId from Species where taxonConceptId in (:taxonIds)";
+		try (Session session = sessionFactory.openSession()) {
+			return session.createQuery(qry, Long.class).setParameterList("taxonIds", taxonIds).getResultList();
+		}
+	}
+
 	@SuppressWarnings("unchecked")
 	public List<Species> fetchInBatches(String orderBy, String offset) {
 		String qry = "from Species where isDeleted = false ";

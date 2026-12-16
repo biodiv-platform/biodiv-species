@@ -3,6 +3,7 @@ package com.strandls.species.config;
 import jakarta.inject.Singleton;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -91,6 +92,42 @@ public class CacheConfig {
 		if (!keysToInvalidate.isEmpty()) {
 			logger.info("Invalidated {} cache entries for species: {}", keysToInvalidate.size(), speciesIds);
 		}
+	}
+
+	/**
+	 * Invalidate every cached page that shows any of these taxa: as the page's own
+	 * taxon, in its breadcrumb (child species) or among its synonyms.
+	 *
+	 * @param taxonIds taxon ids that changed
+	 */
+	public void invalidatePagesShowingTaxa(Set<Long> taxonIds) {
+		if (taxonIds == null || taxonIds.isEmpty()) {
+			return;
+		}
+
+		List<String> keysToInvalidate = speciesPageCache.asMap().entrySet().stream()
+				.filter(entry -> showsAnyTaxon(entry.getValue(), taxonIds)).map(Map.Entry::getKey)
+				.collect(Collectors.toList());
+
+		speciesPageCache.invalidateAll(keysToInvalidate);
+
+		if (!keysToInvalidate.isEmpty()) {
+			logger.info("Invalidated {} cached species pages showing {} changed taxa", keysToInvalidate.size(),
+					taxonIds.size());
+		}
+	}
+
+	private boolean showsAnyTaxon(ShowSpeciesPage page, Set<Long> taxonIds) {
+		if (page.getSpecies() != null && taxonIds.contains(page.getSpecies().getTaxonConceptId())) {
+			return true;
+		}
+		if (page.getBreadCrumbs() != null && page.getBreadCrumbs().stream()
+				.anyMatch(crumb -> crumb != null && taxonIds.contains(crumb.getId()))) {
+			return true;
+		}
+		return page.getTaxonomicNames() != null && page.getTaxonomicNames().getSynonyms() != null
+				&& page.getTaxonomicNames().getSynonyms().stream()
+						.anyMatch(synonym -> synonym != null && taxonIds.contains(synonym.getId()));
 	}
 
 	private boolean matchesAny(String key, Set<String> baseKeys) {

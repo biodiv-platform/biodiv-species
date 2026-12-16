@@ -41,12 +41,20 @@ public class ESUpdate {
 		try {
 
 			for (String id : speciesIds.split(",")) {
-				List<UserGroupIbp> userGroupList = new ArrayList<>();
+				List<UserGroupIbp> userGroupList;
 
 				try {
 					userGroupList = ugService.getSpeciesUserGroup(id);
-				} catch (com.strandls.userGroup.ApiException e) {
-					logger.error(e.getMessage());
+				} catch (Exception e) {
+					logger.error("Could not fetch user groups for species {}, leaving its ES user groups unchanged", id,
+							e);
+					continue;
+				}
+
+				// An empty list means no groups; null means no answer, so keep what ES has
+				if (userGroupList == null) {
+					logger.warn("No user groups returned for species {}, leaving its ES user groups unchanged", id);
+					continue;
 				}
 
 				Map<String, Object> payload = new HashMap<>();
@@ -78,12 +86,19 @@ public class ESUpdate {
 		try {
 
 			for (String id : speciesIds) {
-				TaxonomicNames names = new TaxonomicNames();
+				TaxonomicNames names;
 
 				try {
 					names = taxonomyService.getNames(id.split("#")[1]);
-				} catch (com.strandls.taxonomy.ApiException e) {
-					logger.error(e.getMessage());
+				} catch (Exception e) {
+					logger.error("Could not fetch names for species#taxon {}, leaving its ES names unchanged", id, e);
+					continue;
+				}
+
+				// An empty object here would overwrite the names already in ES
+				if (names == null) {
+					logger.warn("No names returned for species#taxon {}, leaving its ES names unchanged", id);
+					continue;
 				}
 
 				Map<String, Object> payload = new HashMap<>();
@@ -99,8 +114,8 @@ public class ESUpdate {
 
 			}
 
-		} catch (ApiException e) {
-			logger.error(e.getMessage());
+		} catch (Exception e) {
+			logger.error("Could not update the names of species#taxon {} in ES", speciesIds, e);
 		}
 	}
 
