@@ -2,6 +2,7 @@ package com.strandls.species.util;
 
 import java.io.Serializable;
 import java.lang.reflect.ParameterizedType;
+import java.util.Collections;
 import java.util.List;
 
 import org.hibernate.Session;
@@ -12,6 +13,8 @@ import org.hibernate.query.Query;
 import jakarta.persistence.NoResultException;
 
 public abstract class AbstractDAO<T, K extends Serializable> {
+	private static final int BATCH_SIZE = 50;
+
 	protected final SessionFactory sessionFactory;
 	protected final Class<T> daoType;
 
@@ -25,6 +28,24 @@ public abstract class AbstractDAO<T, K extends Serializable> {
 		return executeInTransaction(session -> {
 			session.save(entity);
 			return entity;
+		});
+	}
+
+	public List<T> saveAll(List<T> entities) {
+		if (entities == null || entities.isEmpty()) {
+			return Collections.emptyList();
+		}
+		return executeInTransaction(session -> {
+			session.setJdbcBatchSize(BATCH_SIZE); // send the inserts to the DB in batches
+			for (int i = 0; i < entities.size(); i++) {
+				session.persist(entities.get(i));
+				if ((i + 1) % BATCH_SIZE == 0) {
+					session.flush(); // push inserts to the DB
+					session.clear(); // keep the session's memory bounded
+				}
+			}
+			session.flush();
+			return entities;
 		});
 	}
 
@@ -81,16 +102,24 @@ public abstract class AbstractDAO<T, K extends Serializable> {
 
 	// Generic transaction execution wrapper
 	protected <R> R executeInTransaction(HibernateTransaction<R> action) {
-		Transaction tx = null;
 		try (Session session = sessionFactory.openSession()) {
-			tx = session.beginTransaction();
-			R result = action.execute(session);
-			tx.commit();
-			return result;
-		} catch (RuntimeException e) {
-			if (tx != null)
-				tx.rollback();
-			throw e;
+			Transaction tx = session.beginTransaction();
+			try {
+				R result = action.execute(session);
+				tx.commit();
+				return result;
+			} catch (RuntimeException e) {
+				// Roll back while the session is still open, and never let a failed
+				// rollback hide the original error
+				try {
+					if (tx.isActive()) {
+						tx.rollback();
+					}
+				} catch (RuntimeException rollbackError) {
+					e.addSuppressed(rollbackError);
+				}
+				throw e;
+			}
 		}
 	}
 

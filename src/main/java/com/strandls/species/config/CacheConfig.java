@@ -2,6 +2,12 @@ package com.strandls.species.config;
 
 import jakarta.inject.Singleton;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,6 +74,68 @@ public class CacheConfig {
 		if (invalidatedCount > 0) {
 			logger.info("Invalidated {} cache entries for species: {}", invalidatedCount, speciesId);
 		}
+	}
+
+	public void invalidateSpeciesCache(List<Long> speciesIds) {
+		if (speciesIds == null || speciesIds.isEmpty()) {
+			return;
+		}
+
+		Set<String> baseKeys = speciesIds.stream().filter(Objects::nonNull).map(id -> "species:" + id)
+				.collect(Collectors.toSet());
+
+		List<String> keysToInvalidate = speciesPageCache.asMap().keySet().stream()
+				.filter(key -> matchesAny(key, baseKeys)).collect(Collectors.toList());
+
+		speciesPageCache.invalidateAll(keysToInvalidate);
+
+		if (!keysToInvalidate.isEmpty()) {
+			logger.info("Invalidated {} cache entries for species: {}", keysToInvalidate.size(), speciesIds);
+		}
+	}
+
+	/**
+	 * Invalidate every cached page that shows any of these taxa: as the page's own
+	 * taxon, in its breadcrumb (child species) or among its synonyms.
+	 *
+	 * @param taxonIds taxon ids that changed
+	 */
+	public void invalidatePagesShowingTaxa(Set<Long> taxonIds) {
+		if (taxonIds == null || taxonIds.isEmpty()) {
+			return;
+		}
+
+		List<String> keysToInvalidate = speciesPageCache.asMap().entrySet().stream()
+				.filter(entry -> showsAnyTaxon(entry.getValue(), taxonIds)).map(Map.Entry::getKey)
+				.collect(Collectors.toList());
+
+		speciesPageCache.invalidateAll(keysToInvalidate);
+
+		if (!keysToInvalidate.isEmpty()) {
+			logger.info("Invalidated {} cached species pages showing {} changed taxa", keysToInvalidate.size(),
+					taxonIds.size());
+		}
+	}
+
+	private boolean showsAnyTaxon(ShowSpeciesPage page, Set<Long> taxonIds) {
+		if (page.getSpecies() != null && taxonIds.contains(page.getSpecies().getTaxonConceptId())) {
+			return true;
+		}
+		if (page.getBreadCrumbs() != null && page.getBreadCrumbs().stream()
+				.anyMatch(crumb -> crumb != null && taxonIds.contains(crumb.getId()))) {
+			return true;
+		}
+		return page.getTaxonomicNames() != null && page.getTaxonomicNames().getSynonyms() != null
+				&& page.getTaxonomicNames().getSynonyms().stream()
+						.anyMatch(synonym -> synonym != null && taxonIds.contains(synonym.getId()));
+	}
+
+	private boolean matchesAny(String key, Set<String> baseKeys) {
+		if (baseKeys.contains(key)) {
+			return true;
+		}
+		int idx = key.indexOf(':', "species:".length());
+		return idx > 0 && baseKeys.contains(key.substring(0, idx));
 	}
 
 	/**
