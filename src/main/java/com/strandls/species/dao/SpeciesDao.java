@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.strandls.species.pojo.Species;
+import com.strandls.species.pojo.SpeciesDataTableItem;
 import com.strandls.species.util.AbstractDAO;
 
 import jakarta.inject.Inject;
@@ -174,6 +175,44 @@ public class SpeciesDao extends AbstractDAO<Species, Long> {
 			session.close();
 		}
 		return results != null ? results : new ArrayList<>();
+	}
+
+	/**
+	 * Species linked to a datatable (species.data_table_id), a page at a time.
+	 */
+	public List<SpeciesDataTableItem> findByDataTableId(Long dataTableId, Integer limit, Integer offset) {
+		String qry = "select new com.strandls.species.pojo.SpeciesDataTableItem(s.id, s.taxonConceptId, s.title, s.dateCreated)"
+				+ " from Species s where s.dataTableId = :dataTableId and s.isDeleted = false order by s.id";
+		List<SpeciesDataTableItem> result = new ArrayList<>();
+		Session session = sessionFactory.openSession();
+		try {
+			Query<SpeciesDataTableItem> query = session.createQuery(qry, SpeciesDataTableItem.class);
+			query.setParameter("dataTableId", dataTableId);
+			query.setFirstResult(offset);
+			query.setMaxResults(limit);
+			result = query.getResultList();
+		} catch (Exception e) {
+			logger.error(e.getMessage());
+		} finally {
+			session.close();
+		}
+		return result;
+	}
+
+	public Long countByDataTableId(Long dataTableId) {
+		String qry = "select count(s.id) from Species s where s.dataTableId = :dataTableId and s.isDeleted = false";
+		Session session = sessionFactory.openSession();
+		Long result = 0L;
+		try {
+			Query<Long> query = session.createQuery(qry, Long.class);
+			query.setParameter("dataTableId", dataTableId);
+			result = query.getSingleResult();
+		} catch (Exception e) {
+			logger.error(e.getMessage());
+		} finally {
+			session.close();
+		}
+		return result;
 	}
 
 }

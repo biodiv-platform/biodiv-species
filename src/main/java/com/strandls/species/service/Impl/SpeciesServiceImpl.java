@@ -89,6 +89,7 @@ import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.ShowSpeciesPage;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesCreateData;
+import com.strandls.species.pojo.SpeciesDataTableList;
 import com.strandls.species.pojo.SpeciesField;
 import com.strandls.species.pojo.SpeciesFieldAudienceType;
 import com.strandls.species.pojo.SpeciesFieldContributor;
@@ -1848,6 +1849,12 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			return true;
 		}
 		return false;
+	}
+
+	@Override
+	public SpeciesDataTableList getSpeciesByDataTableId(Long dataTableId, Integer limit, Integer offset) {
+		return new SpeciesDataTableList(speciesDao.countByDataTableId(dataTableId),
+				speciesDao.findByDataTableId(dataTableId, limit, offset));
 	}
 
 	public String getSpeciesIdFromTaxonId(Long taxonId) {

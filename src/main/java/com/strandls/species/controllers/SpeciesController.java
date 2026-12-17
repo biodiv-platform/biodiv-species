@@ -28,6 +28,7 @@ import com.strandls.species.pojo.MapAggregationResponse;
 import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.ShowSpeciesPage;
 import com.strandls.species.pojo.SpeciesCreateData;
+import com.strandls.species.pojo.SpeciesDataTableList;
 import com.strandls.species.pojo.SpeciesFieldData;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
 import com.strandls.species.pojo.SpeciesListPageData;
@@ -173,6 +174,31 @@ public class SpeciesController {
 			return Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build();
 		}
 
+	}
+
+	@GET
+	@Path(ApiConstants.DATATABLE + "/{dataTableId}")
+	@Produces(MediaType.APPLICATION_JSON)
+	@Operation(summary = "Species of a datatable", description = "Returns a page of the species linked to a species datatable", parameters = {
+			@Parameter(name = "dataTableId", description = "Datatable ID", required = true),
+			@Parameter(name = "offset", description = "Number of items to skip"),
+			@Parameter(name = "limit", description = "Number of items to return (max 100)") }, responses = {
+					@ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = SpeciesDataTableList.class))),
+					@ApiResponse(responseCode = "400", description = "Invalid datatable id, offset or limit") })
+	public Response getSpeciesByDataTable(@PathParam("dataTableId") String dataTableId,
+			@DefaultValue("0") @QueryParam("offset") String offset,
+			@DefaultValue("10") @QueryParam("limit") String limit) {
+		try {
+			Long id = Long.parseLong(dataTableId);
+			int off = Math.max(0, Integer.parseInt(offset));
+			int lim = Math.min(Math.max(1, Integer.parseInt(limit)), 100);
+			SpeciesDataTableList result = speciesService.getSpeciesByDataTableId(id, lim, off);
+			return Response.status(Status.OK).entity(result).build();
+		} catch (NumberFormatException e) {
+			return Response.status(Status.BAD_REQUEST).entity("Invalid datatable id, offset or limit").build();
+		} catch (Exception e) {
+			return Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build();
+		}
 	}
 
 	@GET

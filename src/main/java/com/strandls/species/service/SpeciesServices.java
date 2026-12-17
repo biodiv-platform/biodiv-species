@@ -19,6 +19,7 @@ import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.ShowSpeciesPage;
 import com.strandls.species.pojo.SpeciesCreateData;
+import com.strandls.species.pojo.SpeciesDataTableList;
 import com.strandls.species.pojo.SpeciesFieldData;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
 import com.strandls.species.pojo.SpeciesPermission;
@@ -145,5 +146,7 @@ public interface SpeciesServices {
 			List<FieldTranslationUpdateData> translationData) throws Exception;
 
 	public ShowSpeciesPage updateTaxonId(HttpServletRequest request, Long speciesId, Long taxonId);
+
+	public SpeciesDataTableList getSpeciesByDataTableId(Long dataTableId, Integer limit, Integer offset);
 
 }
