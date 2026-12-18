@@ -95,6 +95,8 @@ import com.strandls.species.pojo.SpeciesTrait;
 import com.strandls.species.service.SpeciesServices;
 import com.strandls.species.util.AppUtil;
 import com.strandls.species.util.PropertyFileUtil;
+import com.strandls.taxonomy.ApiClient;
+import com.strandls.taxonomy.Pair;
 import com.strandls.taxonomy.controllers.CommonNameServicesApi;
 import com.strandls.taxonomy.controllers.SpeciesServicesApi;
 import com.strandls.taxonomy.controllers.TaxonomyPermissionServiceApi;
@@ -129,7 +131,9 @@ import com.strandls.userGroup.pojo.UserGroupSpeciesFieldMeta;
 
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.core.GenericType;
 import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
 import net.minidev.json.JSONArray;
 
 /**
@@ -250,7 +254,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 			if (!species.getIsDeleted()) {
 
 				// preffered Common name
-				CommonName prefferedCommonName = commonNameService.getPrefferedCommanName(species.getTaxonConceptId());
+				CommonName prefferedCommonName = getPreferredCommonName(species.getTaxonConceptId());
 
 				// species group
 				SpeciesGroup speciesGroup = sgroupServices.getGroupId(species.getTaxonConceptId());
@@ -315,6 +319,39 @@ public class SpeciesServiceImpl implements SpeciesServices {
 		return null;
 	}
 
+	/**
+	 * Fetches the preferred common name of a taxon from the taxonomy service.
+	 *
+	 * GET /v1/cname/preffered declares @Consumes(application/json), but the
+	 * generated client sends no Content-Type on GET requests, so the request is
+	 * built here with the headers the endpoint expects.
+	 *
+	 * @return the preferred common name, or null if none is set or the lookup
+	 *         fails (it is optional and must not block the species page build)
+	 */
+	private CommonName getPreferredCommonName(Long taxonConceptId) {
+		try {
+			ApiClient taxonomyClient = commonNameService.getApiClient();
+
+			List<Pair> queryParams = new ArrayList<>(taxonomyClient.parameterToPairs("", "taxonId", taxonConceptId));
+			Map<String, String> headerParams = new HashMap<>();
+			headerParams.put(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
+
+			return taxonomyClient.invokeAPI("CommonNameServicesApi.getPrefferedCommanName", "/v1/cname/preffered",
+					"GET", queryParams, null, headerParams, new HashMap<String, String>(),
+					new HashMap<String, Object>(), MediaType.APPLICATION_JSON, MediaType.APPLICATION_JSON,
+					new String[] {}, new GenericType<CommonName>() {
+					}, false).getData();
+
+		} catch (com.strandls.taxonomy.ApiException e) {
+			logger.warn("Failed to fetch preferred common name for taxon: {} (HTTP {}): {}", taxonConceptId,
+					e.getCode(), e.getResponseBody());
+		} catch (Exception e) {
+			logger.warn("Failed to fetch preferred common name for taxon: {}", taxonConceptId, e);
+		}
+		return null;
+	}
+
 	@Override
 	public ShowSpeciesPage updateTaxonId(HttpServletRequest request, Long speciesId, Long taxonId) {
 		try {
@@ -367,6 +404,10 @@ public class SpeciesServiceImpl implements SpeciesServices {
 	}
 
 	public void speciesEsUpdate(ShowSpeciesPage showData, String speciesId) {
+		if (showData == null) {
+			logger.error("Skipping Elasticsearch update, species page could not be built for species: {}", speciesId);
+			return;
+		}
 		MapDocument document = new MapDocument();
 		try {
 			String payload = om.writeValueAsString(showData);
