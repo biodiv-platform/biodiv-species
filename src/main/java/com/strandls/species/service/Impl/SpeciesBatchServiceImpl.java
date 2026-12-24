@@ -23,6 +23,9 @@ import com.strandls.activity.pojo.MailData;
 import com.strandls.activity.pojo.SpeciesMailData;
 import com.strandls.activity.pojo.UserGroupMailData;
 import com.strandls.authentication_utility.util.AuthUtil;
+import com.strandls.dataTable.controllers.DataTableServiceApi;
+import com.strandls.dataTable.pojo.BulkDTO;
+import com.strandls.dataTable.pojo.DataTableWkt;
 import com.strandls.observation.controller.ObservationServiceApi;
 import com.strandls.observation.pojo.Language;
 import com.strandls.resource.controllers.LicenseControllerApi;
@@ -32,17 +35,20 @@ import com.strandls.resource.pojo.Resource;
 import com.strandls.resource.pojo.ResourceData;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
+import com.strandls.species.dao.DataTableItemDao;
 import com.strandls.species.dao.FieldHeaderDao;
 import com.strandls.species.dao.FieldNewDao;
 import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
 import com.strandls.species.dao.SpeciesFieldDao;
+import com.strandls.species.pojo.DataTableItem;
 import com.strandls.species.pojo.FieldHeader;
 import com.strandls.species.pojo.FieldNew;
 import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
+import com.strandls.species.pojo.SpeciesBatchDataTable;
 import com.strandls.species.pojo.SpeciesBatchFieldCell;
 import com.strandls.species.pojo.SpeciesBatchFieldValue;
 import com.strandls.species.pojo.SpeciesBatchMedia;
@@ -148,6 +154,12 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	@Inject
 	private TaxonomyServicesApi taxonomyService;
 
+	@Inject
+	private DataTableServiceApi dataTableService;
+
+	@Inject
+	private DataTableItemDao dataTableItemDao;
+
 	private final Long defaultLanguageId = Long
 			.parseLong(PropertyFileUtil.fetchProperty("config.properties", "defaultLanguageId"));
 
@@ -201,6 +213,16 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		Long uploaderId = Long.parseLong(profile.getId());
 		String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
 
+		// Optional datatable: checked and created before any row is saved, so a failure
+		// saves nothing. Later requests of the same upload send the id they got back.
+		Long dataTableId = uploadRequest.getDataTableId();
+		if (uploadRequest.getDataTable() != null) {
+			if (dataTableId != null)
+				throw new IllegalArgumentException("Send either dataTable or dataTableId, not both");
+			validateDataTable(uploadRequest.getDataTable());
+			dataTableId = createDataTable(authHeader, uploadRequest.getDataTable(), uploaderId);
+		}
+
 		Map<Long, Species> pages = new HashMap<>();
 		Map<Long, MailData> mailData = new HashMap<>();
 		Set<Long> changedPages = new LinkedHashSet<>();
@@ -221,6 +243,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		for (SpeciesBatchUploadRow row : uploadRequest.getRows()) {
 			SpeciesBatchUploadResult result = new SpeciesBatchUploadResult(row.getRowNumber(), row.getScientificName(),
 					row.getSpeciesId(), null, null);
+			result.setDataTableId(dataTableId);
 			results.add(result);
 
 			String problem = payloadProblem(row);
@@ -280,6 +303,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 				if (!addCommonReferences(request, page.getId(), row.getReferences(), pageReferences))
 					result.setMessage((created ? "New species page created. " : "")
 							+ "Species fields saved, but the common references couldn't be added");
+				if (dataTableId != null)
+					addToDataTable(dataTableId, page, row, result);
 				if (row.getMedia() != null && !row.getMedia().isEmpty()) {
 					pageMedia.computeIfAbsent(page.getId(), id -> new ArrayList<>()).addAll(row.getMedia());
 					pageMediaRows.computeIfAbsent(page.getId(), id -> new ArrayList<>()).add(result);
@@ -313,6 +338,70 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			refreshPage(pages.get(speciesId));
 
 		return results;
+	}
+
+	// ---- datatable -------------------------------------------------------------
+
+	/** Checks the optional datatable details; problems are a bad request */
+	private static void validateDataTable(SpeciesBatchDataTable dataTable) {
+		if (SpeciesBatchParser.isBlank(dataTable.getTitle()))
+			throw new IllegalArgumentException("Datatable title is required");
+		if (SpeciesBatchParser.isBlank(dataTable.getSummary()))
+			throw new IllegalArgumentException("Datatable summary is required");
+		if (dataTable.getSummary().trim().length() > SpeciesBatchDataTable.MAX_SUMMARY_LENGTH)
+			throw new IllegalArgumentException(
+					"Datatable summary is longer than " + SpeciesBatchDataTable.MAX_SUMMARY_LENGTH + " characters");
+		List<Long> groups = dataTable.getTaxonomicCoverageGroupIds();
+		if (groups == null || groups.stream().noneMatch(id -> id != null))
+			throw new IllegalArgumentException("Datatable needs at least one species group (taxonomic coverage)");
+	}
+
+	/**
+	 * Creates the SPECIES datatable of this upload in biodiv-datatable. Anything it
+	 * doesn't send (license, location, file) gets that service's defaults.
+	 *
+	 * @throws IllegalStateException if the datatable couldn't be created
+	 */
+	private Long createDataTable(String authHeader, SpeciesBatchDataTable details, Long uploaderId) {
+		BulkDTO bulkDto = new BulkDTO();
+		bulkDto.setTitle(details.getTitle().trim());
+		bulkDto.setSummary(details.getSummary().trim());
+		bulkDto.setContributors(details.getPartyContributorId() != null ? details.getPartyContributorId() : uploaderId);
+		bulkDto.setSpeciesGroup(details.getTaxonomicCoverageGroupIds().stream().filter(id -> id != null).distinct()
+				.map(String::valueOf).collect(Collectors.joining(",")));
+		bulkDto.setCreatedOn(new Date());
+		bulkDto.setDataTableType(DataTableItem.TYPE_SPECIES);
+		DataTableWkt dataTable;
+		try {
+			dataTableService = headers.addDataTableHeader(dataTableService, authHeader);
+			dataTable = dataTableService.createDataTable(bulkDto);
+		} catch (Exception e) {
+			logger.error("Datatable creation failed: {}", e.getMessage());
+			throw new IllegalStateException("Couldn't create the datatable, nothing was saved: " + e.getMessage());
+		}
+		if (dataTable == null || dataTable.getId() == null)
+			throw new IllegalStateException("Couldn't create the datatable, nothing was saved: no id returned");
+		return dataTable.getId();
+	}
+
+	/**
+	 * Lists a saved row's species page in data_table_item (once per page).
+	 * The row stays saved if this fails; its message says so.
+	 */
+	private void addToDataTable(Long dataTableId, Species page, SpeciesBatchUploadRow row,
+			SpeciesBatchUploadResult result) {
+		String name = SpeciesBatchParser.isBlank(row.getScientificName()) ? page.getTitle()
+				: row.getScientificName().trim();
+		try {
+			dataTableItemDao.addIfAbsent(dataTableId, DataTableItem.TYPE_SPECIES, page.getId(),
+					name);
+		} catch (Exception e) {
+			logger.error("Couldn't add species page {} to datatable {}: {}", page.getId(), dataTableId,
+					e.getMessage());
+			String message = result.getMessage();
+			result.setMessage((message == null ? "" : message + ". ")
+					+ "Species fields saved, but the page couldn't be added to the datatable");
+		}
 	}
 
 	/**

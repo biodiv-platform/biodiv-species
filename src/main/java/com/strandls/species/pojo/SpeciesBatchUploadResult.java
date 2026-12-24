@@ -18,6 +18,8 @@ public class SpeciesBatchUploadResult {
 	private String status;
 	private String message;
 	private List<Long> speciesFieldIds = new ArrayList<>();
+	/** The datatable this upload was saved as, if any */
+	private Long dataTableId;
 
 	public SpeciesBatchUploadResult() {
 		super();
@@ -79,5 +81,13 @@ public class SpeciesBatchUploadResult {
 
 	public void setSpeciesFieldIds(List<Long> speciesFieldIds) {
 		this.speciesFieldIds = speciesFieldIds;
+	}
+
+	public Long getDataTableId() {
+		return dataTableId;
+	}
+
+	public void setDataTableId(Long dataTableId) {
+		this.dataTableId = dataTableId;
 	}
 }

@@ -269,6 +269,11 @@
     </dependency>
     <dependency>
       <groupId>com.strandls.biodiv</groupId>
+      <artifactId>dataTable-client</artifactId>
+      <version>0.0.21</version>
+    </dependency>
+    <dependency>
+      <groupId>com.strandls.biodiv</groupId>
       <artifactId>authentication-utility</artifactId>
       <version>0.0.21</version>
     </dependency>

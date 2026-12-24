@@ -35,6 +35,7 @@ import com.google.inject.servlet.ServletModule;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Connection;
 import com.strandls.activity.controller.ActivityServiceApi;
+import com.strandls.dataTable.controllers.DataTableServiceApi;
 import com.strandls.document.controllers.DocumentServiceApi;
 import com.strandls.esmodule.controllers.EsServicesApi;
 import com.strandls.file.api.UploadApi;
@@ -125,6 +126,7 @@ public class SpeciesServeletContextListener extends GuiceServletContextListener 
 				bind(ObservationServiceApi.class).in(Scopes.SINGLETON);
 				bind(ActivityServiceApi.class).in(Scopes.SINGLETON);
 				bind(TaxonomyPermissionServiceApi.class).in(Scopes.SINGLETON);
+				bind(DataTableServiceApi.class).in(Scopes.SINGLETON);
 
 				bind(ServletContainer.class).in(Scopes.SINGLETON);
 				serve("/api/*").with(ServletContainer.class, props);

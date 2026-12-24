@@ -1143,14 +1143,18 @@ public class SpeciesController {
 	@ValidateUser
 	@Operation(summary = "Save a species page batch upload", description = "Saves previewed rows (the field payloads the preview returned) without repeating the preview lookups: one transaction per row, one activity entry per row, one reindex per species page", requestBody = @RequestBody(description = "Previewed rows without errors", required = true, content = @Content(schema = @Schema(implementation = SpeciesBatchUploadRequest.class))), responses = {
 			@ApiResponse(responseCode = "200", description = "Result of every row (SAVED, SKIPPED or FAILED)", content = @Content(array = @ArraySchema(schema = @Schema(implementation = SpeciesBatchUploadResult.class)))),
-			@ApiResponse(responseCode = "400", description = "Empty or too large request"),
-			@ApiResponse(responseCode = "403", description = "User is not an admin") })
+			@ApiResponse(responseCode = "400", description = "Empty or too large request, or bad datatable details"),
+			@ApiResponse(responseCode = "403", description = "User is not an admin"),
+			@ApiResponse(responseCode = "500", description = "The optional datatable couldn't be created; nothing was saved") })
 	public Response uploadBatch(@Context HttpServletRequest request, SpeciesBatchUploadRequest uploadRequest) {
 		try {
 			List<SpeciesBatchUploadResult> result = batchService.upload(request, uploadRequest);
 			return Response.status(Status.OK).entity(result).build();
 		} catch (SecurityException e) {
 			return Response.status(Status.FORBIDDEN).entity(e.getMessage()).build();
+		} catch (IllegalStateException e) {
+			// The optional datatable couldn't be created; no row was saved
+			return Response.status(Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
 		} catch (Exception e) {
 			return Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build();
 		}

@@ -4,6 +4,7 @@
 package com.strandls.species;
 
 import com.strandls.activity.controller.ActivityServiceApi;
+import com.strandls.dataTable.controllers.DataTableServiceApi;
 import com.strandls.file.api.UploadApi;
 import com.strandls.observation.controller.ObservationServiceApi;
 import com.strandls.resource.controllers.ResourceServicesApi;
@@ -74,6 +75,11 @@ public class Headers {
 	public ActivityServiceApi addActivityHeader(ActivityServiceApi activityService, String authHeaders) {
 		activityService.getApiClient().addDefaultHeader(HttpHeaders.AUTHORIZATION, authHeaders);
 		return activityService;
+	}
+
+	public DataTableServiceApi addDataTableHeader(DataTableServiceApi dataTableService, String authHeader) {
+		dataTableService.getApiClient().addDefaultHeader(HttpHeaders.AUTHORIZATION, authHeader);
+		return dataTableService;
 	}
 
 	public UserServiceApi addUserHeader(UserServiceApi userService, String authHeader) {
