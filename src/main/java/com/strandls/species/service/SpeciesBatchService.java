@@ -36,8 +36,8 @@ public interface SpeciesBatchService {
 	 * The rows are the field payloads {@link #preview} returned, sent back as
 	 * they are. No preview lookup is repeated; only quick checks run (admin, required
 	 * values present, the species page exists). Each row is saved in one transaction
-	 * (all of its species fields or none), activity is logged once per row, and each
-	 * species page is reindexed once.
+	 * (all of its species fields or none), activity is logged in bulk
+	 * without mails, and each species page is reindexed once.
 	 *
 	 * @throws SecurityException        if the caller is not an admin
 	 * @throws IllegalArgumentException if the request is empty, or the datatable

@@ -57,7 +57,6 @@ import com.strandls.species.service.SpeciesServices;
 import com.strandls.species.util.PropertyFileUtil;
 import com.strandls.species.util.SpeciesBatchParser;
 import com.strandls.species.util.SpeciesBatchUploadThread;
-import com.strandls.taxonomy.controllers.SpeciesServicesApi;
 import com.strandls.taxonomy.controllers.TaxonomyServicesApi;
 import com.strandls.taxonomy.pojo.TaxonomyDefinition;
 import com.strandls.user.controller.UserServiceApi;
@@ -65,7 +64,6 @@ import com.strandls.user.pojo.EsLocationListParams;
 import com.strandls.user.pojo.User;
 import com.strandls.user.pojo.UserListData;
 import com.strandls.user.pojo.UserMappingList;
-import com.strandls.userGroup.controller.UserGroupServiceApi;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.GenericType;
@@ -131,13 +129,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	private LogActivities logActivity;
 
 	@Inject
-	private SpeciesServicesApi sgroupServices;
-
-	@Inject
 	private ResourceServicesApi resourceServices;
-
-	@Inject
-	private UserGroupServiceApi ugService;
 
 	@Inject
 	private ReferenceDao referenceDao;
@@ -212,7 +204,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		List<SpeciesBatchUploadRow> rows = new ArrayList<>(uploadRequest.getRows());
 		SpeciesBatchUploadThread uploadThread = new SpeciesBatchUploadThread(rows, uploaderId, dataTableId, request,
 				headers, writer, speciesDao, referenceDao, dataTableItemDao, speciesServices, speciesHelper,
-				resourceServices, sgroupServices, ugService, logActivity, cacheConfig);
+				resourceServices, logActivity, cacheConfig);
 		Thread thread = new Thread(uploadThread);
 		thread.start();
 		return new SpeciesBatchUploadStarted(rows.size(), dataTableId);

@@ -14,9 +14,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.strandls.activity.pojo.MailData;
-import com.strandls.activity.pojo.SpeciesMailData;
-import com.strandls.activity.pojo.UserGroupMailData;
+import com.strandls.activity.pojo.SpeciesActivityLogging;
 import com.strandls.resource.controllers.ResourceServicesApi;
 import com.strandls.resource.pojo.Resource;
 import com.strandls.resource.pojo.ResourceData;
@@ -39,10 +37,6 @@ import com.strandls.species.service.Impl.SpeciesBatchServiceImpl;
 import com.strandls.species.service.Impl.SpeciesBatchWriter;
 import com.strandls.species.service.Impl.SpeciesHelper;
 import com.strandls.species.service.SpeciesServices;
-import com.strandls.taxonomy.controllers.SpeciesServicesApi;
-import com.strandls.taxonomy.pojo.SpeciesGroup;
-import com.strandls.userGroup.controller.UserGroupServiceApi;
-import com.strandls.userGroup.pojo.UserGroupIbp;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -67,16 +61,15 @@ public class SpeciesBatchUploadThread implements Runnable {
 	private final SpeciesServices speciesServices;
 	private final SpeciesHelper speciesHelper;
 	private final ResourceServicesApi resourceServices;
-	private final SpeciesServicesApi sgroupServices;
-	private final UserGroupServiceApi ugService;
 	private final LogActivities logActivity;
 	private final CacheConfig cacheConfig;
+	private final List<SpeciesActivityLogging> activities = new ArrayList<>();
 
 	public SpeciesBatchUploadThread(List<SpeciesBatchUploadRow> rows, Long uploaderId, Long dataTableId,
 			HttpServletRequest request, Headers headers, SpeciesBatchWriter writer, SpeciesDao speciesDao,
 			ReferenceDao referenceDao, DataTableItemDao dataTableItemDao, SpeciesServices speciesServices,
-			SpeciesHelper speciesHelper, ResourceServicesApi resourceServices, SpeciesServicesApi sgroupServices,
-			UserGroupServiceApi ugService, LogActivities logActivity, CacheConfig cacheConfig) {
+			SpeciesHelper speciesHelper, ResourceServicesApi resourceServices, LogActivities logActivity,
+			CacheConfig cacheConfig) {
 		super();
 		this.rows = rows;
 		this.uploaderId = uploaderId;
@@ -90,8 +83,6 @@ public class SpeciesBatchUploadThread implements Runnable {
 		this.speciesServices = speciesServices;
 		this.speciesHelper = speciesHelper;
 		this.resourceServices = resourceServices;
-		this.sgroupServices = sgroupServices;
-		this.ugService = ugService;
 		this.logActivity = logActivity;
 		this.cacheConfig = cacheConfig;
 	}
@@ -117,12 +108,14 @@ public class SpeciesBatchUploadThread implements Runnable {
 		} catch (Exception e) {
 			logger.error("Species batch upload by user {} stopped after {} ms, datatable {}: {}", uploaderId,
 					System.currentTimeMillis() - started, dataTableId, e.getMessage(), e);
+		} finally {
+			// In bulk, whatever happened: the entries are for what was saved. No mails.
+			logActivity.logSpeciesActivitiesBulk(requestAuthHeader, activities);
 		}
 	}
 
 	private List<SpeciesBatchUploadResult> saveRows() {
 		Map<Long, Species> pages = new HashMap<>();
-		// Map<Long, MailData> mailData = new HashMap<>();
 		Set<Long> changedPages = new LinkedHashSet<>();
 		// Common references on each page ("title|url"), existing and added by this
 		// upload,
@@ -196,6 +189,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 				result.setSpeciesFieldIds(ids);
 				result.setStatus(SpeciesBatchUploadResult.SAVED);
 				changedPages.add(page.getId());
+				addFieldActivities(page, row, ids);
 				if (created)
 					result.setMessage("New species page created");
 				if (!addCommonReferences(page.getId(), row.getReferences(), pageReferences))
@@ -207,7 +201,6 @@ public class SpeciesBatchUploadThread implements Runnable {
 					pageMedia.computeIfAbsent(page.getId(), id -> new ArrayList<>()).addAll(row.getMedia());
 					pageMediaRows.computeIfAbsent(page.getId(), id -> new ArrayList<>()).add(result);
 				}
-				// logRowActivity(page, row, ids, mailData);
 			} catch (Exception e) {
 				logger.error("Batch upload failed for row {}: {}", row.getRowNumber(), e.getMessage());
 				result.setStatus(SpeciesBatchUploadResult.FAILED);
@@ -305,9 +298,8 @@ public class SpeciesBatchUploadThread implements Runnable {
 			headers.addResourceHeaders(resourceServices, requestAuthHeader).updateResources("SPECIES",
 					speciesId.toString(), resources);
 
-			Species page = updateReprImage(speciesId);
-			logActivity.LogActivity(requestAuthHeader, "Updated species gallery", speciesId, speciesId, "species",
-					speciesId, "Updated species gallery", speciesMailData(page));
+			updateReprImage(speciesId);
+			addActivity(speciesId, speciesId, "Updated species gallery", "Updated species gallery");
 			return true;
 		} catch (Exception e) {
 			logger.error("Couldn't add media to species {}: {}", speciesId, e.getMessage());
@@ -316,7 +308,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 	}
 
 	/** The page's main image: the best rated one of its gallery, else the first */
-	private Species updateReprImage(Long speciesId) throws Exception {
+	private void updateReprImage(Long speciesId) throws Exception {
 		Long reprImage = null;
 		int rating = 0;
 		List<ResourceData> gallery = resourceServices.getImageResource("SPECIES", speciesId.toString());
@@ -333,7 +325,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 		}
 		Species page = speciesDao.findById(speciesId);
 		page.setReprImageId(reprImage);
-		return speciesDao.update(page);
+		speciesDao.update(page);
 	}
 
 	/**
@@ -411,8 +403,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 			} catch (Exception e) {
 				logger.error("Couldn't index new species {}: {}", page.getId(), e.getMessage());
 			}
-			logActivity.LogActivity(requestAuthHeader, "Created species", page.getId(), page.getId(), "species", null,
-					"Created species", speciesMailData(page));
+			addActivity(page.getId(), null, "Created species", "Created species");
 			return page.getId();
 		} catch (Exception e) {
 			logger.error("Couldn't create species page for taxon {}: {}", row.getTaxonConceptId(), e.getMessage());
@@ -448,24 +439,28 @@ public class SpeciesBatchUploadThread implements Runnable {
 		return null;
 	}
 
-	/**
-	 * One activity entry per row, listing its fields (the form logs one per field)
-	 */
-	private void logRowActivity(Species page, SpeciesBatchUploadRow row, List<Long> ids,
-			Map<Long, MailData> mailData) {
-		List<String> names = new ArrayList<>();
-		for (int i = 0; i < row.getFieldPayloads().size(); i++) {
+	/** One entry per species field, as when a field is added on the page */
+	private void addFieldActivities(Species page, SpeciesBatchUploadRow row, List<Long> fieldIds) {
+		for (int i = 0; i < fieldIds.size(); i++) {
 			SpeciesBatchFieldValue field = row.getFields() != null && i < row.getFields().size()
 					? row.getFields().get(i)
 					: null;
-			names.add(field != null && field.getLabel() != null ? field.getLabel().replace(" \u203A ", " > ")
-					: "field " + row.getFieldPayloads().get(i).getFieldId());
+			String name = field != null && field.getLabel() != null ? field.getLabel().replace(" \u203A ", " > ")
+					: "field " + row.getFieldPayloads().get(i).getFieldId();
+			addActivity(page.getId(), fieldIds.get(i), "Added species field", "Added species field : " + name);
 		}
-		String description = (names.size() == 1 ? "Added species field : " : "Added species fields : ")
-				+ String.join(", ", names);
-		MailData mail = mailData.computeIfAbsent(page.getId(), id -> speciesMailData(page));
-		logActivity.LogActivity(requestAuthHeader, description, page.getId(), page.getId(), "species", ids.get(0),
-				"Added species field", mail);
+	}
+
+	/** Keeps an activity to be logged with the others at the end of the upload */
+	private void addActivity(Long speciesId, Long activityId, String type, String description) {
+		SpeciesActivityLogging activity = new SpeciesActivityLogging();
+		activity.setActivityDescription(description);
+		activity.setActivityType(type);
+		activity.setActivityId(activityId);
+		activity.setRootObjectId(speciesId);
+		activity.setSubRootObjectId(speciesId);
+		activity.setRootObjectType("species");
+		activities.add(activity);
 	}
 
 	private void refreshPage(Species page) {
@@ -481,47 +476,5 @@ public class SpeciesBatchUploadThread implements Runnable {
 		} catch (Exception e) {
 			logger.error("Couldn't reindex species {}: {}", page.getId(), e.getMessage());
 		}
-	}
-
-	/**
-	 * Same mail data SpeciesServiceImpl.getSpeciesMailData builds, made once per
-	 * page
-	 */
-	private MailData speciesMailData(Species species) {
-		try {
-			SpeciesGroup speciesGroup = sgroupServices.getGroupId(species.getTaxonConceptId());
-			Resource resourceData = species.getReprImageId() != null
-					? resourceServices.getResourceDataById(species.getReprImageId().toString())
-					: null;
-			SpeciesMailData speciesData = new SpeciesMailData();
-			speciesData.setAuthorId(uploaderId);
-			speciesData.setGroup(speciesGroup != null ? speciesGroup.getName().toLowerCase() : null);
-			speciesData.setIconUrl(resourceData != null && AppUtil.getResourceContext(resourceData.getContext()) != null
-					? AppUtil.getResourceContext(resourceData.getContext()) + "/" + resourceData.getFileName()
-					: null);
-			speciesData.setSpeciesId(species.getId());
-			speciesData.setSpeciesName(species.getTitle());
-
-			List<UserGroupMailData> userGroupData = new ArrayList<>();
-			List<UserGroupIbp> userGroups = ugService.getSpeciesUserGroup(species.getId().toString());
-			if (userGroups != null) {
-				for (UserGroupIbp ug : userGroups) {
-					UserGroupMailData ugMailData = new UserGroupMailData();
-					ugMailData.setId(ug.getId());
-					ugMailData.setIcon(ug.getIcon());
-					ugMailData.setName(ug.getName());
-					ugMailData.setWebAddress(ug.getWebAddress());
-					userGroupData.add(ugMailData);
-				}
-			}
-
-			MailData payload = new MailData();
-			payload.setUserGroupData(userGroupData);
-			payload.setSpeciesData(speciesData);
-			return payload;
-		} catch (Exception e) {
-			logger.error("Couldn't build mail data for species {}: {}", species.getId(), e.getMessage());
-		}
-		return null;
 	}
 }
