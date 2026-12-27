@@ -1,7 +1,5 @@
 package com.strandls.species.pojo;
 
-import java.util.Date;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -36,9 +34,6 @@ public class DataTableItem {
 	@Column(name = "name")
 	private String name;
 
-	@Column(name = "created_on", nullable = false)
-	private Date createdOn;
-
 	public DataTableItem() {
 		super();
 	}
@@ -49,7 +44,6 @@ public class DataTableItem {
 		this.objectId = objectId;
 		this.objectType = objectType;
 		this.name = name;
-		this.createdOn = new Date();
 	}
 
 	public Long getId() {
@@ -90,13 +84,5 @@ public class DataTableItem {
 
 	public void setName(String name) {
 		this.name = name;
-	}
-
-	public Date getCreatedOn() {
-		return createdOn;
-	}
-
-	public void setCreatedOn(Date createdOn) {
-		this.createdOn = createdOn;
 	}
 }

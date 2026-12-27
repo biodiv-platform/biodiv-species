@@ -4,7 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Outcome of one sheet row in POST /v1/species/batch/upload.
+ * Outcome of one sheet row of a species batch upload. The upload runs in the
+ * background, so these are logged, not returned.
  */
 public class SpeciesBatchUploadResult {
 
@@ -18,8 +19,6 @@ public class SpeciesBatchUploadResult {
 	private String status;
 	private String message;
 	private List<Long> speciesFieldIds = new ArrayList<>();
-	/** The datatable this upload was saved as, if any */
-	private Long dataTableId;
 
 	public SpeciesBatchUploadResult() {
 		super();
@@ -81,13 +80,5 @@ public class SpeciesBatchUploadResult {
 
 	public void setSpeciesFieldIds(List<Long> speciesFieldIds) {
 		this.speciesFieldIds = speciesFieldIds;
-	}
-
-	public Long getDataTableId() {
-		return dataTableId;
-	}
-
-	public void setDataTableId(Long dataTableId) {
-		this.dataTableId = dataTableId;
 	}
 }

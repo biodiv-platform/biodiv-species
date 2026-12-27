@@ -188,7 +188,7 @@ public class SpeciesDao extends AbstractDAO<Species, Long> {
 
 	/** Species pages of a datatable, a page at a time */
 	public List<SpeciesDataTableItem> findByDataTableId(Long dataTableId, Integer limit, Integer offset) {
-		String qry = "select new com.strandls.species.pojo.SpeciesDataTableItem(s.id, s.taxonConceptId, i.name, i.createdOn)"
+		String qry = "select new com.strandls.species.pojo.SpeciesDataTableItem(s.id, s.taxonConceptId, i.name, s.dateCreated)"
 				+ DATATABLE_SPECIES_FROM + " order by i.id";
 		List<SpeciesDataTableItem> result = new ArrayList<>();
 		Session session = sessionFactory.openSession();

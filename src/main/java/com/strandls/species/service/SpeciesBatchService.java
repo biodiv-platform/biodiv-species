@@ -5,7 +5,7 @@ import java.util.List;
 import com.strandls.species.pojo.SpeciesBatchPreviewRequest;
 import com.strandls.species.pojo.SpeciesBatchPreviewResult;
 import com.strandls.species.pojo.SpeciesBatchUploadRequest;
-import com.strandls.species.pojo.SpeciesBatchUploadResult;
+import com.strandls.species.pojo.SpeciesBatchUploadStarted;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -28,14 +28,21 @@ public interface SpeciesBatchService {
 	List<SpeciesBatchPreviewResult> preview(HttpServletRequest request, SpeciesBatchPreviewRequest previewRequest);
 
 	/**
-	 * Saves previewed rows: the field payloads {@link #preview} returned, sent back as
+	 * Starts saving previewed rows and returns at once; the rows are saved in the
+	 * background (SpeciesBatchUploadThread). The optional datatable is created before
+	 * returning, so its problems still reach the caller. The outcome of the rows is
+	 * logged.
+	 * <p>
+	 * The rows are the field payloads {@link #preview} returned, sent back as
 	 * they are. No preview lookup is repeated; only quick checks run (admin, required
 	 * values present, the species page exists). Each row is saved in one transaction
 	 * (all of its species fields or none), activity is logged once per row, and each
 	 * species page is reindexed once.
 	 *
 	 * @throws SecurityException        if the caller is not an admin
-	 * @throws IllegalArgumentException if the request is empty or too large
+	 * @throws IllegalArgumentException if the request is empty, or the datatable
+	 *                                  details are bad
+	 * @throws IllegalStateException    if the datatable couldn't be created
 	 */
-	List<SpeciesBatchUploadResult> upload(HttpServletRequest request, SpeciesBatchUploadRequest uploadRequest);
+	SpeciesBatchUploadStarted upload(HttpServletRequest request, SpeciesBatchUploadRequest uploadRequest);
 }

@@ -43,12 +43,18 @@ public class SpeciesHelper {
 	private Long defaultLanguageId = Long
 			.parseLong(PropertyFileUtil.fetchProperty("config.properties", "defaultLanguageId"));
 
-	@SuppressWarnings("unchecked")
 	public List<Resource> createResourceMapping(HttpServletRequest request, String context,
 			List<SpeciesResourceData> resourceDataList) {
 
 		CommonProfile profile = AuthUtil.getProfileFromRequest(request);
-		Long userId = Long.parseLong(profile.getId());
+		return createResourceMapping(request.getHeader(HttpHeaders.AUTHORIZATION), Long.parseLong(profile.getId()),
+				context, resourceDataList);
+	}
+
+	/** Same, for a background thread, which has no request */
+	@SuppressWarnings("unchecked")
+	public List<Resource> createResourceMapping(String authHeader, Long userId, String context,
+			List<SpeciesResourceData> resourceDataList) {
 
 		List<Resource> resources = new ArrayList<Resource>();
 		try {
@@ -59,8 +65,7 @@ public class SpeciesHelper {
 			}
 			Map<String, Object> fileMap = new HashMap<String, Object>();
 			if (!fileList.isEmpty()) {
-				fileUploadService = headers.addFileUploadHeader(fileUploadService,
-						request.getHeader(HttpHeaders.AUTHORIZATION));
+				fileUploadService = headers.addFileUploadHeader(fileUploadService, authHeader);
 
 				FilesDTO filesDTO = new FilesDTO();
 				filesDTO.setFiles(fileList);

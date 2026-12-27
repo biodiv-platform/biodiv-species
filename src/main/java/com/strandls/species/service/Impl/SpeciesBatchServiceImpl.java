@@ -5,8 +5,6 @@ import java.util.Date;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,9 +17,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.inject.Inject;
-import com.strandls.activity.pojo.MailData;
-import com.strandls.activity.pojo.SpeciesMailData;
-import com.strandls.activity.pojo.UserGroupMailData;
 import com.strandls.authentication_utility.util.AuthUtil;
 import com.strandls.dataTable.controllers.DataTableServiceApi;
 import com.strandls.dataTable.pojo.BulkDTO;
@@ -31,8 +26,6 @@ import com.strandls.observation.pojo.Language;
 import com.strandls.resource.controllers.LicenseControllerApi;
 import com.strandls.resource.controllers.ResourceServicesApi;
 import com.strandls.resource.pojo.License;
-import com.strandls.resource.pojo.Resource;
-import com.strandls.resource.pojo.ResourceData;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
 import com.strandls.species.dao.DataTableItemDao;
@@ -45,7 +38,6 @@ import com.strandls.species.pojo.DataTableItem;
 import com.strandls.species.pojo.FieldHeader;
 import com.strandls.species.pojo.FieldNew;
 import com.strandls.species.pojo.Reference;
-import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
 import com.strandls.species.pojo.SpeciesBatchDataTable;
@@ -56,28 +48,24 @@ import com.strandls.species.pojo.SpeciesBatchPreviewRequest;
 import com.strandls.species.pojo.SpeciesBatchPreviewResult;
 import com.strandls.species.pojo.SpeciesBatchPreviewRow;
 import com.strandls.species.pojo.SpeciesBatchUploadRequest;
-import com.strandls.species.pojo.SpeciesBatchUploadResult;
 import com.strandls.species.pojo.SpeciesBatchUploadRow;
-import com.strandls.species.pojo.SpeciesCreateData;
+import com.strandls.species.pojo.SpeciesBatchUploadStarted;
 import com.strandls.species.pojo.SpeciesField;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
-import com.strandls.species.pojo.SpeciesResourcesPreData;
 import com.strandls.species.service.SpeciesBatchService;
 import com.strandls.species.service.SpeciesServices;
-import com.strandls.species.util.AppUtil;
 import com.strandls.species.util.PropertyFileUtil;
 import com.strandls.species.util.SpeciesBatchParser;
+import com.strandls.species.util.SpeciesBatchUploadThread;
 import com.strandls.taxonomy.controllers.SpeciesServicesApi;
 import com.strandls.taxonomy.controllers.TaxonomyServicesApi;
 import com.strandls.taxonomy.pojo.TaxonomyDefinition;
-import com.strandls.taxonomy.pojo.SpeciesGroup;
 import com.strandls.user.controller.UserServiceApi;
 import com.strandls.user.pojo.EsLocationListParams;
 import com.strandls.user.pojo.User;
 import com.strandls.user.pojo.UserListData;
 import com.strandls.user.pojo.UserMappingList;
 import com.strandls.userGroup.controller.UserGroupServiceApi;
-import com.strandls.userGroup.pojo.UserGroupIbp;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.GenericType;
@@ -96,7 +84,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	/**
 	 * Status of every species field the batch upload adds; not taken from the sheet
 	 */
-	static final String DEFAULT_STATUS = "UNDER_CREATION";
+	public static final String DEFAULT_STATUS = "UNDER_CREATION";
 
 	private static final String USER_INDEX = "extended_user";
 	private static final String USER_INDEX_TYPE = "_doc";
@@ -132,6 +120,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	@Inject
 	private SpeciesServices speciesServices;
+
+	@Inject
+	private SpeciesHelper speciesHelper;
 
 	@Inject
 	private CacheConfig cacheConfig;
@@ -199,145 +190,32 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	// ---- upload ----------------------------------------------------------------
 
 	@Override
-	public List<SpeciesBatchUploadResult> upload(HttpServletRequest request, SpeciesBatchUploadRequest uploadRequest) {
+	public SpeciesBatchUploadStarted upload(HttpServletRequest request, SpeciesBatchUploadRequest uploadRequest) {
 
 		// The rows are the preview's checked payloads; no preview lookup is repeated
 		// here
 		CommonProfile profile = requireAdmin(request);
 		if (uploadRequest == null || uploadRequest.getRows() == null || uploadRequest.getRows().isEmpty())
 			throw new IllegalArgumentException("No rows to upload");
-		if (uploadRequest.getRows().size() > MAX_PREVIEW_ROWS)
-			throw new IllegalArgumentException(
-					"Too many rows: " + uploadRequest.getRows().size() + " (max " + MAX_PREVIEW_ROWS + ")");
 
 		Long uploaderId = Long.parseLong(profile.getId());
 		String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
 
 		// Optional datatable: checked and created before any row is saved, so a failure
-		// saves nothing. Later requests of the same upload send the id they got back.
-		Long dataTableId = uploadRequest.getDataTableId();
+		// saves nothing
+		Long dataTableId = null;
 		if (uploadRequest.getDataTable() != null) {
-			if (dataTableId != null)
-				throw new IllegalArgumentException("Send either dataTable or dataTableId, not both");
 			validateDataTable(uploadRequest.getDataTable());
 			dataTableId = createDataTable(authHeader, uploadRequest.getDataTable(), uploaderId);
 		}
 
-		Map<Long, Species> pages = new HashMap<>();
-		Map<Long, MailData> mailData = new HashMap<>();
-		Set<Long> changedPages = new LinkedHashSet<>();
-		// Common references on each page ("title|url"), existing and added by this
-		// upload,
-		// so rows for the same page (e.g. one per language) don't add them twice
-		Map<Long, Set<String>> pageReferences = new HashMap<>();
-		// Taxon id -> its species page, found or created by this upload, so every row
-		// of a
-		// taxon fills the same page and a page is created at most once
-		Map<Long, Long> taxonPages = new HashMap<>();
-		// Media of the saved rows, per page: added to each gallery once, after every
-		// row
-		Map<Long, List<SpeciesBatchMedia>> pageMedia = new LinkedHashMap<>();
-		Map<Long, List<SpeciesBatchUploadResult>> pageMediaRows = new HashMap<>();
-		List<SpeciesBatchUploadResult> results = new ArrayList<>();
-
-		for (SpeciesBatchUploadRow row : uploadRequest.getRows()) {
-			SpeciesBatchUploadResult result = new SpeciesBatchUploadResult(row.getRowNumber(), row.getScientificName(),
-					row.getSpeciesId(), null, null);
-			result.setDataTableId(dataTableId);
-			results.add(result);
-
-			String problem = payloadProblem(row);
-			if (problem != null) {
-				result.setStatus(SpeciesBatchUploadResult.SKIPPED);
-				result.setMessage(problem);
-				continue;
-			}
-
-			// The page to fill: the given SpeciesId, or the taxon's page (created if it has
-			// none)
-			Species page;
-			boolean created = false;
-			if (row.getSpeciesId() != null) {
-				// One lookup per page, so content is never added to a missing or deleted page
-				if (!pages.containsKey(row.getSpeciesId()))
-					pages.put(row.getSpeciesId(), speciesDao.findById(row.getSpeciesId()));
-				page = pages.get(row.getSpeciesId());
-				if (page == null || Boolean.TRUE.equals(page.getIsDeleted())) {
-					result.setStatus(SpeciesBatchUploadResult.FAILED);
-					result.setMessage("Species page " + row.getSpeciesId() + " doesn't exist");
-					continue;
-				}
-			} else {
-				Long existingId = taxonPages.get(row.getTaxonConceptId());
-				if (existingId == null) {
-					Species existing = findPageOfTaxon(row.getTaxonConceptId());
-					if (existing == null) {
-						existingId = createPage(request, row);
-						created = existingId != null;
-					} else {
-						existingId = existing.getId();
-					}
-				}
-				page = existingId == null ? null : pages.computeIfAbsent(existingId, id -> speciesDao.findById(id));
-				if (page == null) {
-					result.setStatus(SpeciesBatchUploadResult.FAILED);
-					result.setMessage("Couldn't create a species page for taxon " + row.getTaxonConceptId());
-					continue;
-				}
-				taxonPages.put(row.getTaxonConceptId(), page.getId());
-				result.setSpeciesId(page.getId());
-			}
-
-			// New entries always start as UNDER_CREATION, whatever was sent
-			if (row.getFieldPayloads() == null)
-				row.setFieldPayloads(new ArrayList<>());
-			row.getFieldPayloads().forEach(p -> p.setSfStatus(DEFAULT_STATUS));
-
-			try {
-				List<Long> ids = writer.saveRow(page.getId(), uploaderId, row.getFieldPayloads());
-				result.setSpeciesFieldIds(ids);
-				result.setStatus(SpeciesBatchUploadResult.SAVED);
-				changedPages.add(page.getId());
-				if (created)
-					result.setMessage("New species page created");
-				if (!addCommonReferences(request, page.getId(), row.getReferences(), pageReferences))
-					result.setMessage((created ? "New species page created. " : "")
-							+ "Species fields saved, but the common references couldn't be added");
-				if (dataTableId != null)
-					addToDataTable(dataTableId, page, row, result);
-				if (row.getMedia() != null && !row.getMedia().isEmpty()) {
-					pageMedia.computeIfAbsent(page.getId(), id -> new ArrayList<>()).addAll(row.getMedia());
-					pageMediaRows.computeIfAbsent(page.getId(), id -> new ArrayList<>()).add(result);
-				}
-				// logRowActivity(request, authHeader, page, row, ids, mailData);
-			} catch (Exception e) {
-				logger.error("Batch upload failed for row {}: {}", row.getRowNumber(), e.getMessage());
-				result.setStatus(SpeciesBatchUploadResult.FAILED);
-				result.setMessage("Couldn't save this row: " + e.getMessage());
-			}
-		}
-
-		// Media: one gallery update per page, keeping the media the page already has
-		for (Map.Entry<Long, List<SpeciesBatchMedia>> entry : pageMedia.entrySet()) {
-			Long speciesId = entry.getKey();
-			if (!attachMedia(request, speciesId, entry.getValue())) {
-				for (SpeciesBatchUploadResult result : pageMediaRows.get(speciesId)) {
-					String message = result.getMessage();
-					result.setMessage((message == null ? "" : message + ". ")
-							+ "Species fields saved, but the media couldn't be added to the gallery");
-				}
-			}
-			// The gallery update changed the page (representative image); don't overwrite
-			// it below
-			pages.put(speciesId, speciesDao.findById(speciesId));
-		}
-
-		// Once per page, not once per field: last revised date, page cache, search
-		// index
-		for (Long speciesId : changedPages)
-			refreshPage(pages.get(speciesId));
-
-		return results;
+		List<SpeciesBatchUploadRow> rows = new ArrayList<>(uploadRequest.getRows());
+		SpeciesBatchUploadThread uploadThread = new SpeciesBatchUploadThread(rows, uploaderId, dataTableId, request,
+				headers, writer, speciesDao, referenceDao, dataTableItemDao, speciesServices, speciesHelper,
+				resourceServices, sgroupServices, ugService, logActivity, cacheConfig);
+		Thread thread = new Thread(uploadThread);
+		thread.start();
+		return new SpeciesBatchUploadStarted(rows.size(), dataTableId);
 	}
 
 	// ---- datatable -------------------------------------------------------------
@@ -384,168 +262,10 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		return dataTable.getId();
 	}
 
-	/**
-	 * Lists a saved row's species page in data_table_item (once per page).
-	 * The row stays saved if this fails; its message says so.
-	 */
-	private void addToDataTable(Long dataTableId, Species page, SpeciesBatchUploadRow row,
-			SpeciesBatchUploadResult result) {
-		String name = SpeciesBatchParser.isBlank(row.getScientificName()) ? page.getTitle()
-				: row.getScientificName().trim();
-		try {
-			dataTableItemDao.addIfAbsent(dataTableId, DataTableItem.TYPE_SPECIES, page.getId(),
-					name);
-		} catch (Exception e) {
-			logger.error("Couldn't add species page {} to datatable {}: {}", page.getId(), dataTableId,
-					e.getMessage());
-			String message = result.getMessage();
-			result.setMessage((message == null ? "" : message + ". ")
-					+ "Species fields saved, but the page couldn't be added to the datatable");
-		}
-	}
-
-	/**
-	 * Adds media from the user's My Uploads to the species page gallery, with the
-	 * same service call as PUT on the page's gallery (the site's "edit gallery").
-	 * That call replaces the whole gallery, so the page's current media are sent
-	 * along unchanged. A file already in the gallery or listed twice is added once.
-	 * Returns false if adding them failed; the gallery is then left as it was.
-	 */
-	private boolean attachMedia(HttpServletRequest request, Long speciesId, List<SpeciesBatchMedia> media) {
-		try {
-			// Read straight from the resource service: an error here must stop the update,
-			// or the gallery would be replaced by the new media alone
-			List<ResourceData> existing = resourceServices.getImageResource("SPECIES", speciesId.toString());
-
-			List<SpeciesResourcesPreData> gallery = new ArrayList<>();
-			Set<String> paths = new HashSet<>();
-			if (existing != null) {
-				for (ResourceData data : existing) {
-					Resource r = data == null ? null : data.getResource();
-					if (r == null)
-						continue;
-					gallery.add(new SpeciesResourcesPreData(r.getFileName(), r.getUrl(), r.getType(),
-							r.getDescription(), r.getRating(), r.getLicenseId(), r.getContributor(), null, null));
-					if (r.getFileName() != null)
-						paths.add(r.getFileName());
-				}
-			}
-
-			int added = 0;
-			for (SpeciesBatchMedia m : media) {
-				if (m == null || SpeciesBatchParser.isBlank(m.getPath()) || !paths.add(m.getPath()))
-					continue;
-				gallery.add(new SpeciesResourcesPreData(m.getPath(), null, m.getType(), null, 0, m.getLicenseId(),
-						m.getContributor(), null, null));
-				added++;
-			}
-			if (added == 0)
-				return true;
-
-			return speciesServices.updateSpciesResources(request, speciesId, gallery) != null;
-		} catch (Exception e) {
-			logger.error("Couldn't add media to species {}: {}", speciesId, e.getMessage());
-			return false;
-		}
-	}
-
-	/**
-	 * Adds the row's common references to the species page with the same service
-	 * call as POST /v1/species/add/reference/{speciesId}, skipping ones the page
-	 * already has. Returns false if adding them failed.
-	 */
-	private boolean addCommonReferences(HttpServletRequest request, Long speciesId, List<Reference> references,
-			Map<Long, Set<String>> pageReferences) {
-		if (references == null || references.isEmpty())
-			return true;
-		Set<String> onPage = pageReferences.computeIfAbsent(speciesId, id -> {
-			Set<String> keys = new HashSet<>();
-			List<Reference> existing = referenceDao.findBySpeciesId(id);
-			if (existing != null)
-				existing.stream().filter(r -> !Boolean.TRUE.equals(r.getIsDeleted()))
-						.forEach(r -> keys.add(referenceKey(r.getTitle(), r.getUrl())));
-			return keys;
-		});
-
-		List<ReferenceCreateData> toAdd = new ArrayList<>();
-		Set<String> keys = new HashSet<>();
-		for (Reference reference : references) {
-			if (reference == null || SpeciesBatchParser.isBlank(reference.getTitle()))
-				continue;
-			String key = referenceKey(reference.getTitle(), reference.getUrl());
-			if (onPage.contains(key) || !keys.add(key))
-				continue;
-			String url = SpeciesBatchParser.isBlank(reference.getUrl()) ? null : reference.getUrl().trim();
-			toAdd.add(new ReferenceCreateData(speciesId, reference.getTitle().trim(), url));
-		}
-		if (toAdd.isEmpty())
-			return true;
-
-		try {
-			List<Reference> added = speciesServices.createReference(request, speciesId, toAdd);
-			if (added == null)
-				return false;
-			onPage.addAll(keys);
-			return true;
-		} catch (Exception e) {
-			logger.error("Couldn't add common references to species {}: {}", speciesId, e.getMessage());
-			return false;
-		}
-	}
-
-	private static String referenceKey(String title, String url) {
-		return SpeciesBatchParser.trim(title).toLowerCase(Locale.ROOT) + "|"
-				+ SpeciesBatchParser.trim(url).toLowerCase(Locale.ROOT);
-	}
-
 	/** The taxon's species page that isn't deleted, or null */
 	private Species findPageOfTaxon(Long taxonConceptId) {
 		Species page = speciesDao.findByTaxonId(taxonConceptId);
 		return page == null || Boolean.TRUE.equals(page.getIsDeleted()) ? null : page;
-	}
-
-	/**
-	 * Creates the taxon's species page with the same service call as POST
-	 * /v1/species/add (the site's "create species page"). The title is the row's
-	 * scientific name.
-	 */
-	private Long createPage(HttpServletRequest request, SpeciesBatchUploadRow row) {
-		try {
-			String title = SpeciesBatchParser.trim(row.getScientificName());
-			return speciesServices.createSpeciesPage(request,
-					new SpeciesCreateData(row.getTaxonConceptId(), title.isEmpty() ? null : title, null));
-		} catch (Exception e) {
-			logger.error("Couldn't create species page for taxon {}: {}", row.getTaxonConceptId(), e.getMessage());
-			return null;
-		}
-	}
-
-	/**
-	 * Checks that need no lookup: everything a species field entry must have is
-	 * present
-	 */
-	private static String payloadProblem(SpeciesBatchUploadRow row) {
-		if (row.getTaxonConceptId() == null)
-			return "TaxonConceptId missing";
-		boolean hasMedia = row.getMedia() != null && !row.getMedia().isEmpty();
-		if ((row.getFieldPayloads() == null || row.getFieldPayloads().isEmpty()) && !hasMedia)
-			return "No species field values or media";
-		if (row.getFieldPayloads() == null)
-			return null;
-		for (SpeciesFieldUpdateData p : row.getFieldPayloads()) {
-			if (p == null || p.getFieldId() == null || SpeciesBatchParser.isBlank(p.getSfDescription()))
-				return "A species field or its content is missing";
-			if (SpeciesBatchParser.isBlank(p.getAttributions()))
-				return "Attribution missing";
-			if (p.getLicenseId() == null)
-				return "License missing";
-			if (p.getLanguageId() == null)
-				return "Language missing";
-			if (p.getContributorIds() == null || p.getContributorIds().isEmpty()
-					|| p.getContributorIds().stream().anyMatch(id -> id == null))
-				return "Contributor missing";
-		}
-		return null;
 	}
 
 	/** The caller's profile, if they are an admin */
@@ -555,84 +275,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		if (roles == null || !roles.contains("ROLE_ADMIN"))
 			throw new SecurityException("Only admins can batch upload species pages");
 		return profile;
-	}
-
-	/**
-	 * One activity entry per row, listing its fields (the form logs one per field)
-	 */
-	private void logRowActivity(HttpServletRequest request, String authHeader, Species page, SpeciesBatchUploadRow row,
-			List<Long> ids, Map<Long, MailData> mailData) {
-		List<String> names = new ArrayList<>();
-		for (int i = 0; i < row.getFieldPayloads().size(); i++) {
-			SpeciesBatchFieldValue field = row.getFields() != null && i < row.getFields().size()
-					? row.getFields().get(i)
-					: null;
-			names.add(field != null && field.getLabel() != null ? field.getLabel().replace(" \u203A ", " > ")
-					: "field " + row.getFieldPayloads().get(i).getFieldId());
-		}
-		String description = (names.size() == 1 ? "Added species field : " : "Added species fields : ")
-				+ String.join(", ", names);
-		MailData mail = mailData.computeIfAbsent(page.getId(), id -> speciesMailData(request, page));
-		logActivity.LogActivity(authHeader, description, page.getId(), page.getId(), "species", ids.get(0),
-				"Added species field", mail);
-	}
-
-	private void refreshPage(Species page) {
-		try {
-			page.setLastUpdated(new Date());
-			speciesDao.update(page);
-		} catch (Exception e) {
-			logger.error("Couldn't update last revised of species {}: {}", page.getId(), e.getMessage());
-		}
-		cacheConfig.invalidateSpeciesCache(page.getId());
-		try {
-			speciesServices.ESSpeciesUpdate(page.getId());
-		} catch (Exception e) {
-			logger.error("Couldn't reindex species {}: {}", page.getId(), e.getMessage());
-		}
-	}
-
-	/**
-	 * Same mail data SpeciesServiceImpl.getSpeciesMailData builds, made once per
-	 * page
-	 */
-	private MailData speciesMailData(HttpServletRequest request, Species species) {
-		try {
-			SpeciesGroup speciesGroup = sgroupServices.getGroupId(species.getTaxonConceptId());
-			Resource resourceData = species.getReprImageId() != null
-					? resourceServices.getResourceDataById(species.getReprImageId().toString())
-					: null;
-			CommonProfile profile = AuthUtil.getProfileFromRequest(request);
-			SpeciesMailData speciesData = new SpeciesMailData();
-			speciesData.setAuthorId(Long.parseLong(profile.getId()));
-			speciesData.setGroup(speciesGroup != null ? speciesGroup.getName().toLowerCase() : null);
-			speciesData.setIconUrl(resourceData != null && AppUtil.getResourceContext(resourceData.getContext()) != null
-					? AppUtil.getResourceContext(resourceData.getContext()) + "/" + resourceData.getFileName()
-					: null);
-			speciesData.setSpeciesId(species.getId());
-			speciesData.setSpeciesName(species.getTitle());
-
-			List<UserGroupMailData> userGroupData = new ArrayList<>();
-			List<UserGroupIbp> userGroups = ugService.getSpeciesUserGroup(species.getId().toString());
-			if (userGroups != null) {
-				for (UserGroupIbp ug : userGroups) {
-					UserGroupMailData ugMailData = new UserGroupMailData();
-					ugMailData.setId(ug.getId());
-					ugMailData.setIcon(ug.getIcon());
-					ugMailData.setName(ug.getName());
-					ugMailData.setWebAddress(ug.getWebAddress());
-					userGroupData.add(ugMailData);
-				}
-			}
-
-			MailData payload = new MailData();
-			payload.setUserGroupData(userGroupData);
-			payload.setSpeciesData(speciesData);
-			return payload;
-		} catch (Exception e) {
-			logger.error("Couldn't build mail data for species {}: {}", species.getId(), e.getMessage());
-		}
-		return null;
 	}
 
 	private SpeciesBatchPreviewResult previewRow(SpeciesBatchPreviewRow row, Lookups lookups) {
