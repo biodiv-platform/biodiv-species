@@ -159,6 +159,13 @@ public class SpeciesBatchUploadThread implements Runnable {
 						result.setMessage("Species page " + row.getSpeciesId() + " doesn't exist");
 						continue;
 					}
+					// The preview doesn't look the page up, so a wrong SpeciesId is caught here
+					if (!row.getTaxonConceptId().equals(page.getTaxonConceptId())) {
+						result.setStatus(SpeciesBatchUploadResult.FAILED);
+						result.setMessage("Species page " + row.getSpeciesId() + " is for taxon "
+								+ page.getTaxonConceptId() + ", not " + row.getTaxonConceptId());
+						continue;
+					}
 				} else {
 					Long existingId = taxonPages.get(row.getTaxonConceptId());
 					if (existingId == null) {

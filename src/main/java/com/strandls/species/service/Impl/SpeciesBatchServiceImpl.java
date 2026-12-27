@@ -29,14 +29,9 @@ import com.strandls.resource.pojo.License;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
 import com.strandls.species.dao.DataTableItemDao;
-import com.strandls.species.dao.FieldHeaderDao;
-import com.strandls.species.dao.FieldNewDao;
 import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
-import com.strandls.species.dao.SpeciesFieldDao;
 import com.strandls.species.pojo.DataTableItem;
-import com.strandls.species.pojo.FieldHeader;
-import com.strandls.species.pojo.FieldNew;
 import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
@@ -50,7 +45,6 @@ import com.strandls.species.pojo.SpeciesBatchPreviewRow;
 import com.strandls.species.pojo.SpeciesBatchUploadRequest;
 import com.strandls.species.pojo.SpeciesBatchUploadRow;
 import com.strandls.species.pojo.SpeciesBatchUploadStarted;
-import com.strandls.species.pojo.SpeciesField;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
 import com.strandls.species.service.SpeciesBatchService;
 import com.strandls.species.service.SpeciesServices;
@@ -86,15 +80,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	private static final String USER_INDEX = "extended_user";
 	private static final String USER_INDEX_TYPE = "_doc";
-
-	@Inject
-	private FieldNewDao fieldNewDao;
-
-	@Inject
-	private FieldHeaderDao fieldHeaderDao;
-
-	@Inject
-	private SpeciesFieldDao speciesFieldDao;
 
 	@Inject
 	private UserServiceApi userService;
@@ -142,9 +127,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	@Inject
 	private DataTableItemDao dataTableItemDao;
-
-	private final Long defaultLanguageId = Long
-			.parseLong(PropertyFileUtil.fetchProperty("config.properties", "defaultLanguageId"));
 
 	private final Set<Long> blackListSFId = parseIds(
 			PropertyFileUtil.fetchProperty("config.properties", "blackListSFId"));
@@ -254,12 +236,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		return dataTable.getId();
 	}
 
-	/** The taxon's species page that isn't deleted, or null */
-	private Species findPageOfTaxon(Long taxonConceptId) {
-		Species page = speciesDao.findByTaxonId(taxonConceptId);
-		return page == null || Boolean.TRUE.equals(page.getIsDeleted()) ? null : page;
-	}
-
 	/** The caller's profile, if they are an admin */
 	private static CommonProfile requireAdmin(HttpServletRequest request) {
 		CommonProfile profile = AuthUtil.getProfileFromRequest(request);
@@ -316,13 +292,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	// ---- species page ------------------------------------------------------
 
 	/**
-	 * TaxonConceptId is required and must be a known taxon. SpeciesId is optional:
-	 * <ul>
-	 * <li>given: that page is filled; it must exist and belong to the same
-	 * taxon</li>
-	 * <li>blank: the taxon's page is filled, or a new page is created for the taxon
-	 * on upload (newPage)</li>
-	 * </ul>
+	 * TaxonConceptId is required and must be a known taxon. SpeciesId is optional and
+	 * must be a number. The page itself isn't looked up here: the upload checks a
+	 * given SpeciesId, and with none uses the taxon's page or creates one.
 	 */
 	private void resolveSpeciesPage(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
 		List<String> errors = result.getErrors();
@@ -331,41 +303,18 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		if (taxonId == null) {
 			errors.add(SpeciesBatchParser.isBlank(row.getTaxonConceptId()) ? "TaxonConceptId missing"
 					: "TaxonConceptId \"" + row.getTaxonConceptId().trim() + "\" isn't a number");
+		} else if (lookups.taxonName(taxonId) == null) {
+			errors.add("Taxon " + taxonId + " not found");
 		} else {
-			if (lookups.taxonName(taxonId) == null)
-				errors.add("Taxon " + taxonId + " not found");
-			else
-				result.setTaxonConceptId(taxonId);
+			result.setTaxonConceptId(taxonId);
 		}
 
 		if (!SpeciesBatchParser.isBlank(row.getSpeciesId())) {
 			Long speciesId = SpeciesBatchParser.toLong(row.getSpeciesId());
-			if (speciesId == null) {
+			if (speciesId == null)
 				errors.add("SpeciesId \"" + row.getSpeciesId().trim() + "\" isn't a number");
-				return;
-			}
-			Species page = lookups.page(speciesId);
-			if (page == null) {
-				errors.add("Species page " + speciesId + " doesn't exist");
-				return;
-			}
-			if (taxonId != null && !taxonId.equals(page.getTaxonConceptId()))
-				errors.add(
-						"Species page " + speciesId + " is for taxon " + page.getTaxonConceptId() + ", not " + taxonId);
-			result.setSpeciesId(speciesId);
-			return;
-		}
-
-		// No SpeciesId: use the taxon's page, or create one on upload
-		if (result.getTaxonConceptId() == null)
-			return;
-		Species page = lookups.pageOfTaxon(taxonId);
-		if (page != null) {
-			result.setSpeciesId(page.getId());
-			result.getWarnings().add("No SpeciesId: uses species page " + page.getId() + " of this taxon");
-		} else {
-			result.setNewPage(true);
-			result.getWarnings().add("This taxon has no species page yet; a new one will be created");
+			else
+				result.setSpeciesId(speciesId);
 		}
 	}
 
@@ -460,17 +409,18 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	// ---- fields ------------------------------------------------------------
 
+	/**
+	 * Same key for every row of one species page. By taxon, since rows of one page
+	 * can differ in whether they give its SpeciesId.
+	 */
+	private static String pageKey(SpeciesBatchPreviewResult result) {
+		return result.getTaxonConceptId() == null ? null : "taxon-" + result.getTaxonConceptId();
+	}
+
 	private void resolveFields(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
 		List<SpeciesBatchFieldCell> values = row.getFields() == null ? new ArrayList<>() : row.getFields();
-		Long speciesId = result.getSpeciesId();
 		Long languageId = result.getLanguageId();
-		// Content already on the page, as "fieldId:languageId": another language isn't
-		// a duplicate
-		Set<String> existing = speciesId == null ? new HashSet<>() : lookups.filledFields(speciesId);
-		// Same key for every row of one page, including a page that is only created on
-		// upload
-		String pageKey = speciesId != null ? String.valueOf(speciesId)
-				: result.getTaxonConceptId() != null ? "taxon-" + result.getTaxonConceptId() : null;
+		String pageKey = pageKey(result);
 		String languageName = result.getLanguageName() != null ? result.getLanguageName() : "this language";
 		Set<Long> seen = new HashSet<>();
 
@@ -478,35 +428,29 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			if (value == null || SpeciesBatchParser.isBlank(value.getValue()))
 				continue;
 			Long fieldId = value.getFieldId();
-			FieldInfo field = fieldId == null ? null : lookups.field(fieldId);
-			if (field == null) {
-				result.getErrors().add("Species field " + fieldId + " doesn't exist");
+			if (fieldId == null) {
+				result.getErrors().add("Species field missing");
 				continue;
 			}
-			if (!field.isLeaf) {
-				result.getErrors().add(field.label + " has sub-fields; map a sub-field instead");
-				continue;
-			}
+			// The name comes with the request, from the fields the UI lists for mapping
+			String label = SpeciesBatchParser.isBlank(value.getLabel()) ? "Field " + fieldId : value.getLabel().trim();
 			if (blackListSFId.contains(fieldId)) {
-				result.getErrors().add(field.label + " isn't shown on species pages");
+				result.getErrors().add(label + " isn't shown on species pages");
 				continue;
 			}
 			if (!seen.add(fieldId)) {
-				result.getWarnings().add(field.label + " is mapped more than once; each value is added");
+				result.getWarnings().add(label + " is mapped more than once; each value is added");
 			} else if (pageKey != null && languageId != null) {
 				String fieldLanguage = fieldId + ":" + languageId;
-				if (existing.contains(fieldLanguage))
-					result.getWarnings()
-							.add(field.label + " already has " + languageName + " content; this adds another entry");
 				// Another row of this sheet for the same page, language and field
 				Integer firstRow = lookups.sheetEntries.putIfAbsent(pageKey + ":" + fieldLanguage,
 						result.getRowNumber());
 				if (firstRow != null && !firstRow.equals(result.getRowNumber()))
-					result.getWarnings().add(field.label + " is also filled in " + languageName + " in row " + firstRow
+					result.getWarnings().add(label + " is also filled in " + languageName + " in row " + firstRow
 							+ " for this page; both are added");
 			}
 
-			result.getFields().add(resolveFieldDetails(row, result, value, field.label, lookups));
+			result.getFields().add(resolveFieldDetails(row, result, value, label, lookups));
 		}
 	}
 
@@ -535,8 +479,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		}
 		String contributor = SpeciesBatchParser.trim(row.getMediaContributor());
 
-		String pageKey = result.getSpeciesId() != null ? String.valueOf(result.getSpeciesId())
-				: result.getTaxonConceptId() != null ? "taxon-" + result.getTaxonConceptId() : null;
+		String pageKey = pageKey(result);
 		Set<String> seen = new HashSet<>();
 
 		for (SpeciesBatchMedia cell : cells) {
@@ -671,16 +614,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	// ---- per-request lookups -------------------------------------------------
 
-	private static class FieldInfo {
-		private final String label;
-		private final boolean isLeaf;
-
-		FieldInfo(String label, boolean isLeaf) {
-			this.label = label;
-			this.isLeaf = isLeaf;
-		}
-	}
-
 	/** First row of a request that uses a media file, and its species page */
 	private static class MediaUse {
 		private final String pageKey;
@@ -707,9 +640,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		private final String authHeader;
 
 		private final Map<String, UserLookup> users = new HashMap<>();
-		private final Map<Long, Set<String>> filledFields = new HashMap<>();
 		/**
-		 * "speciesId:fieldId:languageId" -> first sheet row that fills it, across this
+		 * "page:fieldId:languageId" -> first sheet row that fills it, across this
 		 * request
 		 */
 		private final Map<String, Integer> sheetEntries = new HashMap<>();
@@ -717,10 +649,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		 * My Uploads path -> first row (and its page) that uses it, across this request
 		 */
 		private final Map<String, MediaUse> mediaUses = new HashMap<>();
-		private final Map<Long, FieldInfo> fields = new HashMap<>();
 		private final Map<Long, Optional<String>> taxa = new HashMap<>();
-		private final Map<Long, Optional<Species>> pages = new HashMap<>();
-		private final Map<Long, Optional<Species>> taxonPages = new HashMap<>();
 		private List<License> licenses;
 		private boolean licensesLoaded;
 		private List<Language> languages;
@@ -744,19 +673,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 					return Optional.<String>empty();
 				}
 			}).orElse(null);
-		}
-
-		/** The species page with this id that isn't deleted, or null */
-		Species page(Long speciesId) {
-			return pages.computeIfAbsent(speciesId, id -> {
-				Species page = speciesDao.findById(id);
-				return Optional.ofNullable(page == null || Boolean.TRUE.equals(page.getIsDeleted()) ? null : page);
-			}).orElse(null);
-		}
-
-		/** The taxon's species page that isn't deleted, or null */
-		Species pageOfTaxon(Long taxonId) {
-			return taxonPages.computeIfAbsent(taxonId, id -> Optional.ofNullable(findPageOfTaxon(id))).orElse(null);
 		}
 
 		UserLookup user(String email) {
@@ -789,53 +705,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 				logger.error("User lookup failed for {}: {}", email, e.getMessage());
 				return new UserLookup(null, true);
 			}
-		}
-
-		/**
-		 * Existing (not deleted) species field content of a page, as
-		 * "fieldId:languageId"
-		 */
-		Set<String> filledFields(Long speciesId) {
-			return filledFields.computeIfAbsent(speciesId, id -> {
-				List<SpeciesField> existing = speciesFieldDao.findBySpeciesId(id);
-				if (existing == null)
-					return new HashSet<>();
-				return existing.stream().filter(sf -> !Boolean.TRUE.equals(sf.getIsDeleted()))
-						.map(sf -> sf.getFieldId() + ":"
-								+ (sf.getLanguageId() != null ? sf.getLanguageId() : defaultLanguageId))
-						.collect(Collectors.toSet());
-			});
-		}
-
-		FieldInfo field(Long fieldId) {
-			if (!fields.containsKey(fieldId)) {
-				FieldNew field = fieldNewDao.findById(fieldId);
-				if (field == null) {
-					fields.put(fieldId, null);
-				} else {
-					List<FieldNew> children = fieldNewDao.findByParentId(fieldId);
-					fields.put(fieldId, new FieldInfo(label(field), children == null || children.isEmpty()));
-				}
-			}
-			return fields.get(fieldId);
-		}
-
-		/**
-		 * "Concept > Category > Sub-category" (joined with a single right angle quote)
-		 * in the default language
-		 */
-		private String label(FieldNew field) {
-			List<String> reversed = new ArrayList<>();
-			FieldNew current = field;
-			Set<Long> visited = new HashSet<>();
-			while (current != null && visited.add(current.getId())) {
-				FieldHeader header = fieldHeaderDao.findByFieldIdAndLanguageId(current.getId(), defaultLanguageId);
-				String name = header != null && !SpeciesBatchParser.isBlank(header.getHeader()) ? header.getHeader()
-						: current.getHeader();
-				reversed.add(0, SpeciesBatchParser.isBlank(name) ? "Field " + current.getId() : name.trim());
-				current = current.getParentId() == null ? null : fieldNewDao.findById(current.getParentId());
-			}
-			return String.join(" \u203A ", reversed);
 		}
 
 		List<License> licenses() {

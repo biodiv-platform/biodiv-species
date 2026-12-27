@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 public class SpeciesBatchFieldCell {
 
 	private Long fieldId;
+	/** The field's name as the UI shows it, for messages and activity */
+	private String label;
 	private String value;
 	private String contributor;
 	private String attribution;
@@ -38,6 +40,14 @@ public class SpeciesBatchFieldCell {
 
 	public void setFieldId(Long fieldId) {
 		this.fieldId = fieldId;
+	}
+
+	public String getLabel() {
+		return label;
+	}
+
+	public void setLabel(String label) {
+		this.label = label;
 	}
 
 	public String getValue() {
