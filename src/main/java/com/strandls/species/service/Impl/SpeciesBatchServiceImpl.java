@@ -5,10 +5,10 @@ import java.util.Date;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -16,11 +16,19 @@ import org.pac4j.core.profile.CommonProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.inject.Inject;
 import com.strandls.authentication_utility.util.AuthUtil;
 import com.strandls.dataTable.controllers.DataTableServiceApi;
 import com.strandls.dataTable.pojo.BulkDTO;
 import com.strandls.dataTable.pojo.DataTableWkt;
+import com.strandls.esmodule.controllers.EsServicesApi;
+import com.strandls.esmodule.pojo.MapAndBoolQuery;
+import com.strandls.esmodule.pojo.MapDocument;
+import com.strandls.esmodule.pojo.MapResponse;
+import com.strandls.esmodule.pojo.MapSearchParams;
+import com.strandls.esmodule.pojo.MapSearchQuery;
 import com.strandls.observation.controller.ObservationServiceApi;
 import com.strandls.observation.pojo.Language;
 import com.strandls.resource.controllers.LicenseControllerApi;
@@ -51,13 +59,6 @@ import com.strandls.species.service.SpeciesServices;
 import com.strandls.species.util.PropertyFileUtil;
 import com.strandls.species.util.SpeciesBatchParser;
 import com.strandls.species.util.SpeciesBatchUploadThread;
-import com.strandls.taxonomy.controllers.TaxonomyServicesApi;
-import com.strandls.taxonomy.pojo.TaxonomyDefinition;
-import com.strandls.user.controller.UserServiceApi;
-import com.strandls.user.pojo.EsLocationListParams;
-import com.strandls.user.pojo.User;
-import com.strandls.user.pojo.UserListData;
-import com.strandls.user.pojo.UserMappingList;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.GenericType;
@@ -67,7 +68,7 @@ import net.minidev.json.JSONArray;
 
 /**
  * Read-only preview of the species batch upload. Every lookup is cached for the
- * duration of one call, since many rows share contributors, taxa and fields.
+ * duration of one call, since many rows share contributors.
  */
 public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
@@ -79,10 +80,17 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	public static final String DEFAULT_STATUS = "UNDER_CREATION";
 
 	private static final String USER_INDEX = "extended_user";
-	private static final String USER_INDEX_TYPE = "_doc";
+	private static final String USER_EMAIL = "user.email.keyword";
+	private static final String INDEX_TYPE = "_doc";
+
+	/** Values per bulk search request */
+	private static final int BULK_SEARCH_SIZE = 1000;
 
 	@Inject
-	private UserServiceApi userService;
+	private EsServicesApi esService;
+
+	@Inject
+	private ObjectMapper objectMapper;
 
 	@Inject
 	private LicenseControllerApi licenseService;
@@ -120,9 +128,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	private ReferenceDao referenceDao;
 
 	@Inject
-	private TaxonomyServicesApi taxonomyService;
-
-	@Inject
 	private DataTableServiceApi dataTableService;
 
 	@Inject
@@ -144,6 +149,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 					"Too many rows: " + previewRequest.getRows().size() + " (max " + MAX_PREVIEW_ROWS + ")");
 
 		Lookups lookups = new Lookups(request.getHeader(HttpHeaders.AUTHORIZATION));
+		lookups.loadUsers(previewRequest.getRows());
 
 		List<SpeciesBatchPreviewResult> results = new ArrayList<>();
 		for (SpeciesBatchPreviewRow row : previewRequest.getRows()) {
@@ -252,7 +258,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		result.setRowNumber(row.getRowNumber());
 		result.setScientificName(SpeciesBatchParser.trim(row.getScientificName()));
 
-		resolveSpeciesPage(row, result, lookups);
+		resolveSpeciesPage(row, result);
 		resolveLanguage(row, result, lookups);
 
 		// Contributor, Attribution and License belong to each species field
@@ -292,19 +298,17 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	// ---- species page ------------------------------------------------------
 
 	/**
-	 * TaxonConceptId is required and must be a known taxon. SpeciesId is optional and
-	 * must be a number. The page itself isn't looked up here: the upload checks a
-	 * given SpeciesId, and with none uses the taxon's page or creates one.
+	 * TaxonConceptId is required, SpeciesId is optional, and both must be numbers.
+	 * Neither is looked up here: the upload checks a given SpeciesId, and with none
+	 * uses the taxon's page or creates one.
 	 */
-	private void resolveSpeciesPage(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
+	private void resolveSpeciesPage(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result) {
 		List<String> errors = result.getErrors();
 
 		Long taxonId = SpeciesBatchParser.toLong(row.getTaxonConceptId());
 		if (taxonId == null) {
 			errors.add(SpeciesBatchParser.isBlank(row.getTaxonConceptId()) ? "TaxonConceptId missing"
 					: "TaxonConceptId \"" + row.getTaxonConceptId().trim() + "\" isn't a number");
-		} else if (lookups.taxonName(taxonId) == null) {
-			errors.add("Taxon " + taxonId + " not found");
 		} else {
 			result.setTaxonConceptId(taxonId);
 		}
@@ -639,7 +643,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	private class Lookups {
 		private final String authHeader;
 
-		private final Map<String, UserLookup> users = new HashMap<>();
+		/** Contributors by lower case email, found by loadUsers */
+		private final Map<String, SpeciesBatchContributor> users = new HashMap<>();
+		private boolean usersFailed;
 		/**
 		 * "page:fieldId:languageId" -> first sheet row that fills it, across this
 		 * request
@@ -649,7 +655,6 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		 * My Uploads path -> first row (and its page) that uses it, across this request
 		 */
 		private final Map<String, MediaUse> mediaUses = new HashMap<>();
-		private final Map<Long, Optional<String>> taxa = new HashMap<>();
 		private List<License> licenses;
 		private boolean licensesLoaded;
 		private List<Language> languages;
@@ -659,52 +664,76 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			this.authHeader = authHeader;
 		}
 
-		/** The taxon's name, or null if there is no such taxon */
-		String taxonName(Long taxonId) {
-			return taxa.computeIfAbsent(taxonId, id -> {
-				try {
-					taxonomyService = headers.addTaxonomyHeader(taxonomyService, authHeader);
-					TaxonomyDefinition taxon = taxonomyService.getTaxonomyConceptName(id.toString());
-					return Optional.ofNullable(taxon == null ? null : taxon.getName());
-				} catch (Exception e) {
-					// The taxonomy API answers an unknown id with an error, so treat it as not
-					// found
-					logger.error("Taxon lookup failed for {}: {}", id, e.getMessage());
-					return Optional.<String>empty();
+		/** Finds the user of every contributor email in the sheet with bulk searches */
+		void loadUsers(List<SpeciesBatchPreviewRow> rows) {
+			Set<Object> emails = new LinkedHashSet<>();
+			for (SpeciesBatchPreviewRow row : rows) {
+				addEmails(row.getContributor(), emails);
+				if (row.getFields() != null)
+					row.getFields().stream().filter(field -> field != null)
+							.forEach(field -> addEmails(field.getContributor(), emails));
+			}
+			try {
+				for (JsonNode document : searchInBulk(USER_INDEX, USER_EMAIL, emails)) {
+					JsonNode user = document.path("user");
+					if (!user.hasNonNull("id") || !user.hasNonNull("email") || user.path("isDeleted").asBoolean(false))
+						continue;
+					String email = user.get("email").asText().trim();
+					String name = user.path("name").asText("").trim();
+					users.putIfAbsent(email.toLowerCase(Locale.ROOT), new SpeciesBatchContributor(email,
+							user.get("id").asLong(), name.isEmpty() || "null".equals(name) ? email : name));
 				}
-			}).orElse(null);
+			} catch (Exception e) {
+				logger.error("Bulk contributor search failed: {}", e.getMessage());
+				usersFailed = true;
+			}
+		}
+
+		/** The search is case sensitive, so look for the email as typed and in lower case */
+		private void addEmails(String cell, Set<Object> emails) {
+			for (String email : SpeciesBatchParser.splitList(cell)) {
+				if (SpeciesBatchParser.isEmail(email)) {
+					emails.add(email);
+					emails.add(email.toLowerCase(Locale.ROOT));
+				}
+			}
+		}
+
+		/** Documents whose key is one of the values, a few requests for the whole sheet */
+		private List<JsonNode> searchInBulk(String index, String key, Set<Object> values) throws Exception {
+			List<JsonNode> documents = new ArrayList<>();
+			List<Object> all = new ArrayList<>(values);
+			for (int i = 0; i < all.size(); i += BULK_SEARCH_SIZE) {
+				List<Object> batch = new ArrayList<>(all.subList(i, Math.min(i + BULK_SEARCH_SIZE, all.size())));
+				MapAndBoolQuery anyOf = new MapAndBoolQuery();
+				anyOf.setKey(key);
+				anyOf.setValues(batch);
+				MapSearchParams params = new MapSearchParams();
+				params.setFrom(0);
+				// Room for a few users sharing an email, e.g. deleted accounts
+				params.setLimit(batch.size() * 5);
+				MapSearchQuery query = new MapSearchQuery();
+				query.setAndBoolQueries(new ArrayList<>(List.of(anyOf)));
+				// The search service needs the other filters as empty lists, not null
+				query.setOrBoolQueries(new ArrayList<>());
+				query.setAndRangeQueries(new ArrayList<>());
+				query.setOrRangeQueries(new ArrayList<>());
+				query.setAndExistQueries(new ArrayList<>());
+				query.setAndMatchPhraseQueries(new ArrayList<>());
+				query.setOrMatchPhraseQueries(new ArrayList<>());
+				query.setSearchParams(params);
+				MapResponse response = esService.search(index, INDEX_TYPE, null, null, false, null, null, query);
+				if (response == null || response.getDocuments() == null)
+					continue;
+				for (MapDocument document : response.getDocuments())
+					documents.add(objectMapper.readTree(String.valueOf(document.getDocument())));
+			}
+			return documents;
 		}
 
 		UserLookup user(String email) {
-			return users.computeIfAbsent(email.toLowerCase(Locale.ROOT), this::findUser);
-		}
-
-		private UserLookup findUser(String email) {
-			try {
-				userService = headers.addUserHeader(userService, authHeader);
-				UserListData data = userService.userList(USER_INDEX, USER_INDEX_TYPE, 10, 0, null, null, null, null,
-						null, null, null, null, null, null, null, null, null, null, null, null, null, email, null, null,
-						null, null, null, null, null, null, new EsLocationListParams());
-				List<User> hits = new ArrayList<>();
-				if (data != null && data.getUserList() != null) {
-					for (UserMappingList mapping : data.getUserList()) {
-						User user = mapping.getUser();
-						if (user != null && user.getId() != null && !Boolean.TRUE.equals(user.getIsDeleted()))
-							hits.add(user);
-					}
-				}
-				// the ES search isn't an exact match, so insist on the same address
-				User match = hits.stream().filter(u -> email.equalsIgnoreCase(u.getEmail())).findFirst().orElse(null);
-				if (match == null && hits.size() == 1 && hits.get(0).getEmail() == null)
-					match = hits.get(0);
-				if (match == null)
-					return new UserLookup(null, false);
-				String name = SpeciesBatchParser.isBlank(match.getName()) ? email : match.getName().trim();
-				return new UserLookup(new SpeciesBatchContributor(email, match.getId(), name), false);
-			} catch (Exception e) {
-				logger.error("User lookup failed for {}: {}", email, e.getMessage());
-				return new UserLookup(null, true);
-			}
+			SpeciesBatchContributor user = users.get(email.toLowerCase(Locale.ROOT));
+			return new UserLookup(user, user == null && usersFailed);
 		}
 
 		List<License> licenses() {
