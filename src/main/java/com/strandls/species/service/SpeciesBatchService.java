@@ -34,8 +34,8 @@ public interface SpeciesBatchService {
 	 * logged.
 	 * <p>
 	 * The rows are the field payloads {@link #preview} returned, sent back as
-	 * they are. No preview lookup is repeated; only quick checks run (admin, required
-	 * values present, the species page exists). Each row is saved in one transaction
+	 * they are. The preview's checks aren't repeated; only the admin check runs and
+	 * the species page is looked up. Each row is saved in one transaction
 	 * (all of its species fields or none), activity is logged in bulk
 	 * without mails, and each species page is reindexed once.
 	 *

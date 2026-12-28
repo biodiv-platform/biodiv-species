@@ -30,7 +30,6 @@ import com.strandls.species.pojo.SpeciesBatchFieldValue;
 import com.strandls.species.pojo.SpeciesBatchMedia;
 import com.strandls.species.pojo.SpeciesBatchUploadResult;
 import com.strandls.species.pojo.SpeciesBatchUploadRow;
-import com.strandls.species.pojo.SpeciesFieldUpdateData;
 import com.strandls.species.pojo.SpeciesResourceData;
 import com.strandls.species.service.Impl.LogActivities;
 import com.strandls.species.service.Impl.SpeciesBatchServiceImpl;
@@ -136,10 +135,11 @@ public class SpeciesBatchUploadThread implements Runnable {
 					row.getSpeciesId(), null, null);
 			results.add(result);
 
-			String problem = payloadProblem(row);
-			if (problem != null) {
+			// The preview only warns about an empty row; saving it would create an empty page.
+			// Everything else was checked there
+			if (isEmpty(row.getFieldPayloads()) && isEmpty(row.getMedia())) {
 				result.setStatus(SpeciesBatchUploadResult.SKIPPED);
-				result.setMessage(problem);
+				result.setMessage("No species field values or media");
 				continue;
 			}
 
@@ -418,32 +418,8 @@ public class SpeciesBatchUploadThread implements Runnable {
 		}
 	}
 
-	/**
-	 * Checks that need no lookup: everything a species field entry must have is
-	 * present
-	 */
-	private static String payloadProblem(SpeciesBatchUploadRow row) {
-		if (row.getTaxonConceptId() == null)
-			return "TaxonConceptId missing";
-		boolean hasMedia = row.getMedia() != null && !row.getMedia().isEmpty();
-		if ((row.getFieldPayloads() == null || row.getFieldPayloads().isEmpty()) && !hasMedia)
-			return "No species field values or media";
-		if (row.getFieldPayloads() == null)
-			return null;
-		for (SpeciesFieldUpdateData p : row.getFieldPayloads()) {
-			if (p == null || p.getFieldId() == null || SpeciesBatchParser.isBlank(p.getSfDescription()))
-				return "A species field or its content is missing";
-			if (SpeciesBatchParser.isBlank(p.getAttributions()))
-				return "Attribution missing";
-			if (p.getLicenseId() == null)
-				return "License missing";
-			if (p.getLanguageId() == null)
-				return "Language missing";
-			if (p.getContributorIds() == null || p.getContributorIds().isEmpty()
-					|| p.getContributorIds().stream().anyMatch(id -> id == null))
-				return "Contributor missing";
-		}
-		return null;
+	private static boolean isEmpty(List<?> list) {
+		return list == null || list.isEmpty();
 	}
 
 	/** One entry per species field, as when a field is added on the page */
