@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -149,6 +150,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 					"Too many rows: " + previewRequest.getRows().size() + " (max " + MAX_PREVIEW_ROWS + ")");
 
 		Lookups lookups = new Lookups(request.getHeader(HttpHeaders.AUTHORIZATION));
+		lookups.defaultLicenseId = previewRequest.getDefaultLicenseId();
 		lookups.loadUsers(previewRequest.getRows());
 
 		List<SpeciesBatchPreviewResult> results = new ArrayList<>();
@@ -270,7 +272,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			result.setContributors(resolveContributors(row.getContributor(), "", errors, lookups));
 		result.setAttributions(SpeciesBatchParser.trim(row.getAttribution()));
 		if (!SpeciesBatchParser.isBlank(row.getLicense())) {
-			License license = resolveLicense(row.getLicense(), "", errors, lookups);
+			License license = resolveLicense(row.getLicense(), "", errors, result.getWarnings(), lookups);
 			if (license != null) {
 				result.setLicenseId(license.getId());
 				result.setLicenseName(license.getName());
@@ -365,26 +367,36 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	// ---- license / language ------------------------------------------------
 
 	/**
-	 * License of one cell by id or name, or null with the problem added to errors
+	 * License of one cell by id or name. A blank one, one that isn't found, or any while
+	 * the license list can't be loaded gets the site's default license, with a warning.
+	 * Null, with the problem added to errors, only if there is no default to use.
 	 */
-	private License resolveLicense(String rawCell, String prefix, List<String> errors, Lookups lookups) {
+	private License resolveLicense(String rawCell, String prefix, List<String> errors, List<String> warnings,
+			Lookups lookups) {
 		String cell = SpeciesBatchParser.trim(rawCell);
-		if (cell.isEmpty()) {
-			errors.add(prefix + "License missing");
-			return null;
-		}
 		List<License> licenses = lookups.licenses();
-		if (licenses == null) {
-			errors.add(prefix + "Couldn't load the license list, try again");
-			return null;
+
+		String problem;
+		if (cell.isEmpty()) {
+			problem = "License missing";
+		} else if (licenses == null) {
+			problem = "Couldn't load the license list to check \"" + cell + "\"";
+		} else {
+			Long id = SpeciesBatchParser.toLong(cell);
+			String normalized = SpeciesBatchParser.normalize(cell);
+			License license = licenses.stream().filter(l -> (id != null && id.equals(l.getId()))
+					|| SpeciesBatchParser.normalize(l.getName()).equals(normalized)).findFirst().orElse(null);
+			if (license != null)
+				return license;
+			problem = "License \"" + cell + "\" not found";
 		}
-		Long id = SpeciesBatchParser.toLong(cell);
-		String normalized = SpeciesBatchParser.normalize(cell);
-		License license = licenses.stream().filter(l -> (id != null && id.equals(l.getId()))
-				|| SpeciesBatchParser.normalize(l.getName()).equals(normalized)).findFirst().orElse(null);
-		if (license == null)
-			errors.add(prefix + "License \"" + cell + "\" not found");
-		return license;
+
+		License defaultLicense = lookups.defaultLicense();
+		if (defaultLicense == null)
+			errors.add(prefix + problem);
+		else
+			warnings.add(prefix + problem + "; the default license (" + defaultLicense.getName() + ") is used");
+		return defaultLicense;
 	}
 
 	/** Language by name (case-insensitive) among all languages not marked dirty */
@@ -463,9 +475,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	/**
 	 * The row's media files: each must be in the user's My Uploads (the UI matched
 	 * the names and sent their paths) and be an image, video or audio file. Every
-	 * file of the row gets the row's media license (required when there is media)
-	 * and contributor. A file can go to one species page only: once added, it moves
-	 * out of My Uploads.
+	 * file has its own license and contributor (from a media sheet), else the row's;
+	 * a blank license gets the site's default. A file can go to one species page
+	 * only: once added, it moves out of My Uploads.
 	 */
 	private void resolveMedia(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
 		List<SpeciesBatchMedia> cells = row.getMedia() == null ? new ArrayList<>() : row.getMedia();
@@ -474,14 +486,8 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		List<String> errors = result.getErrors();
 		List<String> warnings = result.getWarnings();
 
-		Long licenseId = null;
-		String licenseName = null;
-		License license = resolveLicense(row.getMediaLicense(), "Media: ", errors, lookups);
-		if (license != null) {
-			licenseId = license.getId();
-			licenseName = license.getName();
-		}
-		String contributor = SpeciesBatchParser.trim(row.getMediaContributor());
+		// Each different license cell is checked, and reported, once per row
+		Map<String, Optional<License>> licenses = new HashMap<>();
 
 		String pageKey = pageKey(result);
 		Set<String> seen = new HashSet<>();
@@ -527,9 +533,19 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			media.setName(name);
 			media.setPath(path);
 			media.setType(type);
-			media.setLicenseId(licenseId);
-			media.setLicenseName(licenseName);
+			String licenseCell = SpeciesBatchParser
+					.trim(SpeciesBatchParser.isBlank(cell.getLicense()) ? row.getMediaLicense() : cell.getLicense());
+			License license = licenses.computeIfAbsent(licenseCell,
+					l -> Optional.ofNullable(resolveLicense(l, "Media: ", errors, warnings, lookups))).orElse(null);
+			if (license != null) {
+				media.setLicenseId(license.getId());
+				media.setLicenseName(license.getName());
+			}
+			String contributor = SpeciesBatchParser.trim(
+					SpeciesBatchParser.isBlank(cell.getContributor()) ? row.getMediaContributor() : cell.getContributor());
 			media.setContributor(contributor.isEmpty() ? null : contributor);
+			String caption = SpeciesBatchParser.trim(cell.getCaption());
+			media.setCaption(caption.isEmpty() ? null : caption);
 			result.getMedia().add(media);
 		}
 	}
@@ -573,18 +589,16 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			errors.add(prefix + "Attribution missing");
 		field.setAttributions(attribution);
 
-		// License (required)
-		if (!SpeciesBatchParser.isBlank(cell.getLicense())) {
-			License license = resolveLicense(cell.getLicense(), prefix, errors, lookups);
+		// License: the field's own, else the row-wide one, else the site's default
+		if (SpeciesBatchParser.isBlank(cell.getLicense()) && !SpeciesBatchParser.isBlank(row.getLicense())) {
+			field.setLicenseId(result.getLicenseId());
+			field.setLicenseName(result.getLicenseName());
+		} else {
+			License license = resolveLicense(cell.getLicense(), prefix, errors, result.getWarnings(), lookups);
 			if (license != null) {
 				field.setLicenseId(license.getId());
 				field.setLicenseName(license.getName());
 			}
-		} else if (!SpeciesBatchParser.isBlank(row.getLicense())) {
-			field.setLicenseId(result.getLicenseId());
-			field.setLicenseName(result.getLicenseName());
-		} else {
-			errors.add(prefix + "License missing");
 		}
 
 		// References (optional): this field's own only; common references go on the
@@ -655,6 +669,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		 * My Uploads path -> first row (and its page) that uses it, across this request
 		 */
 		private final Map<String, MediaUse> mediaUses = new HashMap<>();
+		private Long defaultLicenseId;
 		private List<License> licenses;
 		private boolean licensesLoaded;
 		private List<Language> languages;
@@ -734,6 +749,20 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		UserLookup user(String email) {
 			SpeciesBatchContributor user = users.get(email.toLowerCase(Locale.ROOT));
 			return new UserLookup(user, user == null && usersFailed);
+		}
+
+		/** The site's default license, or null if there is none */
+		License defaultLicense() {
+			if (defaultLicenseId == null)
+				return null;
+			if (licenses() == null) {
+				// Its name isn't known, but the id is all the upload needs
+				License license = new License();
+				license.setId(defaultLicenseId);
+				license.setName("license " + defaultLicenseId);
+				return license;
+			}
+			return licenses().stream().filter(l -> defaultLicenseId.equals(l.getId())).findFirst().orElse(null);
 		}
 
 		List<License> licenses() {

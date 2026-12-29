@@ -13,6 +13,9 @@ public class SpeciesBatchPreviewRequest {
 
 	private List<SpeciesBatchPreviewRow> rows = new ArrayList<>();
 
+	/** The site's default license, used for a license that isn't found */
+	private Long defaultLicenseId;
+
 	public SpeciesBatchPreviewRequest() {
 		super();
 	}
@@ -23,5 +26,13 @@ public class SpeciesBatchPreviewRequest {
 
 	public void setRows(List<SpeciesBatchPreviewRow> rows) {
 		this.rows = rows;
+	}
+
+	public Long getDefaultLicenseId() {
+		return defaultLicenseId;
+	}
+
+	public void setDefaultLicenseId(Long defaultLicenseId) {
+		this.defaultLicenseId = defaultLicenseId;
 	}
 }

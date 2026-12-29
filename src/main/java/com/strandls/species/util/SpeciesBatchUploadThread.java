@@ -291,8 +291,8 @@ public class SpeciesBatchUploadThread implements Runnable {
 			for (SpeciesBatchMedia m : media) {
 				if (m == null || SpeciesBatchParser.isBlank(m.getPath()) || !paths.add(m.getPath()))
 					continue;
-				gallery.add(new SpeciesResourceData(m.getPath(), null, m.getType(), null, 0, m.getLicenseId(),
-						m.getContributor()));
+				gallery.add(new SpeciesResourceData(m.getPath(), null, m.getType(), m.getCaption(), 0,
+						m.getLicenseId(), m.getContributor()));
 				added++;
 			}
 			if (added == 0)

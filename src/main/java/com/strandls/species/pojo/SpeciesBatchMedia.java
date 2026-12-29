@@ -12,6 +12,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * <li>path: its My Uploads path, or null when no upload has that name</li>
  * <li>type: its mime type (image/..., video/..., audio/...)</li>
  * <li>uploading: true when the file is in My Uploads but hasn't finished uploading</li>
+ * <li>caption, license, contributor: only for a file described in a media sheet, as typed
+ * there; a blank license or contributor falls back to the row's MediaLicense or MediaContributor</li>
  * </ul>
  * The preview fills in licenseId, licenseName and contributor; upload sends it back as is.
  */
@@ -22,9 +24,11 @@ public class SpeciesBatchMedia {
 	private String path;
 	private String type;
 	private Boolean uploading;
+	private String license;
 	private Long licenseId;
 	private String licenseName;
 	private String contributor;
+	private String caption;
 
 	public SpeciesBatchMedia() {
 		super();
@@ -62,6 +66,14 @@ public class SpeciesBatchMedia {
 		this.uploading = uploading;
 	}
 
+	public String getLicense() {
+		return license;
+	}
+
+	public void setLicense(String license) {
+		this.license = license;
+	}
+
 	public Long getLicenseId() {
 		return licenseId;
 	}
@@ -84,5 +96,13 @@ public class SpeciesBatchMedia {
 
 	public void setContributor(String contributor) {
 		this.contributor = contributor;
+	}
+
+	public String getCaption() {
+		return caption;
+	}
+
+	public void setCaption(String caption) {
+		this.caption = caption;
 	}
 }
