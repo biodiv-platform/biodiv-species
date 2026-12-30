@@ -12,7 +12,6 @@ import org.hibernate.query.Query;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.strandls.species.pojo.DataTableItem;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesDataTableItem;
 import com.strandls.species.util.AbstractDAO;
@@ -179,17 +178,16 @@ public class SpeciesDao extends AbstractDAO<Species, Long> {
 	}
 
 	/**
-	 * Species pages a datatable added (data_table_item, type SPECIES),
+	 * Species pages a datatable added (species_data_table),
 	 * without deleted pages
 	 */
-	private static final String DATATABLE_SPECIES_FROM = " from DataTableItem i, Species s"
-			+ " where s.id = i.objectId and i.dataTableId = :dataTableId and i.objectType = '"
-			+ DataTableItem.TYPE_SPECIES + "' and s.isDeleted = false";
+	private static final String DATATABLE_SPECIES_FROM = " from Species s where s.isDeleted = false"
+			+ " and s.id in (select d.speciesId from SpeciesDataTable d where d.dataTableId = :dataTableId)";
 
 	/** Species pages of a datatable, a page at a time */
 	public List<SpeciesDataTableItem> findByDataTableId(Long dataTableId, Integer limit, Integer offset) {
-		String qry = "select new com.strandls.species.pojo.SpeciesDataTableItem(s.id, s.taxonConceptId, i.name, s.dateCreated)"
-				+ DATATABLE_SPECIES_FROM + " order by i.id";
+		String qry = "select new com.strandls.species.pojo.SpeciesDataTableItem(s.id, s.taxonConceptId, s.title, s.dateCreated)"
+				+ DATATABLE_SPECIES_FROM + " order by s.id";
 		List<SpeciesDataTableItem> result = new ArrayList<>();
 		Session session = sessionFactory.openSession();
 		try {
@@ -207,7 +205,7 @@ public class SpeciesDao extends AbstractDAO<Species, Long> {
 	}
 
 	public Long countByDataTableId(Long dataTableId) {
-		String qry = "select count(i.id)" + DATATABLE_SPECIES_FROM;
+		String qry = "select count(s.id)" + DATATABLE_SPECIES_FROM;
 		Session session = sessionFactory.openSession();
 		Long result = 0L;
 		try {

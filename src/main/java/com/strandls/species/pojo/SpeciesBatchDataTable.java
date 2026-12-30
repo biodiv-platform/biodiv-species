@@ -8,11 +8,12 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * Optional "Save as a datatable" details of a species batch upload. When sent, a
  * SPECIES datatable is created before any row is saved, and every species page the
- * upload fills is listed in data_table_item.
+ * upload fills is listed in species_data_table.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SpeciesBatchDataTable {
 
+	public static final String TYPE_SPECIES = "SPECIES";
 	public static final int MAX_SUMMARY_LENGTH = 255;
 
 	private String title;

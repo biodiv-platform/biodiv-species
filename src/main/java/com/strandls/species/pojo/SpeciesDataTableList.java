@@ -3,7 +3,7 @@ package com.strandls.species.pojo;
 import java.util.List;
 
 /**
- * A page of the species linked to a datatable (species.data_table_id).
+ * A page of the species linked to a datatable (species_data_table).
  */
 public class SpeciesDataTableList {
 

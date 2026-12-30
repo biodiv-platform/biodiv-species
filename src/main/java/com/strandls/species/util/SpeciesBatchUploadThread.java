@@ -20,10 +20,9 @@ import com.strandls.resource.pojo.Resource;
 import com.strandls.resource.pojo.ResourceData;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
-import com.strandls.species.dao.DataTableItemDao;
+import com.strandls.species.dao.SpeciesDataTableDao;
 import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
-import com.strandls.species.pojo.DataTableItem;
 import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchFieldValue;
@@ -57,7 +56,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 	private final SpeciesBatchWriter writer;
 	private final SpeciesDao speciesDao;
 	private final ReferenceDao referenceDao;
-	private final DataTableItemDao dataTableItemDao;
+	private final SpeciesDataTableDao speciesDataTableDao;
 	private final SpeciesServices speciesServices;
 	private final SpeciesHelper speciesHelper;
 	private final ResourceServicesApi resourceServices;
@@ -67,7 +66,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 
 	public SpeciesBatchUploadThread(List<SpeciesBatchUploadRow> rows, Long uploaderId, Long dataTableId,
 			HttpServletRequest request, Headers headers, SpeciesBatchWriter writer, SpeciesDao speciesDao,
-			ReferenceDao referenceDao, DataTableItemDao dataTableItemDao, SpeciesServices speciesServices,
+			ReferenceDao referenceDao, SpeciesDataTableDao speciesDataTableDao, SpeciesServices speciesServices,
 			SpeciesHelper speciesHelper, ResourceServicesApi resourceServices, LogActivities logActivity,
 			CacheConfig cacheConfig) {
 		super();
@@ -79,7 +78,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 		this.writer = writer;
 		this.speciesDao = speciesDao;
 		this.referenceDao = referenceDao;
-		this.dataTableItemDao = dataTableItemDao;
+		this.speciesDataTableDao = speciesDataTableDao;
 		this.speciesServices = speciesServices;
 		this.speciesHelper = speciesHelper;
 		this.resourceServices = resourceServices;
@@ -207,7 +206,7 @@ public class SpeciesBatchUploadThread implements Runnable {
 					result.setMessage((result.getMessage() == null ? "" : result.getMessage() + ". ")
 							+ "Species fields saved, but some of their media couldn't be added");
 				if (dataTableId != null)
-					addToDataTable(page, row, result);
+					addToDataTable(page, result);
 				if (row.getMedia() != null && !row.getMedia().isEmpty()) {
 					pageMedia.computeIfAbsent(page.getId(), id -> new ArrayList<>()).addAll(row.getMedia());
 					pageMediaRows.computeIfAbsent(page.getId(), id -> new ArrayList<>()).add(result);
@@ -247,15 +246,12 @@ public class SpeciesBatchUploadThread implements Runnable {
 	}
 
 	/**
-	 * Lists a saved row's species page in data_table_item (once per page).
+	 * Lists a saved row's species page in species_data_table (once per page).
 	 * The row stays saved if this fails; its message says so.
 	 */
-	private void addToDataTable(Species page, SpeciesBatchUploadRow row, SpeciesBatchUploadResult result) {
-		String name = SpeciesBatchParser.isBlank(row.getScientificName()) ? page.getTitle()
-				: row.getScientificName().trim();
+	private void addToDataTable(Species page, SpeciesBatchUploadResult result) {
 		try {
-			dataTableItemDao.addIfAbsent(dataTableId, DataTableItem.TYPE_SPECIES, page.getId(),
-					name);
+			speciesDataTableDao.addIfAbsent(page.getId(), dataTableId);
 		} catch (Exception e) {
 			logger.error("Couldn't add species page {} to datatable {}: {}", page.getId(), dataTableId,
 					e.getMessage());

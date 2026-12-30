@@ -37,10 +37,9 @@ import com.strandls.resource.controllers.ResourceServicesApi;
 import com.strandls.resource.pojo.License;
 import com.strandls.species.Headers;
 import com.strandls.species.config.CacheConfig;
-import com.strandls.species.dao.DataTableItemDao;
+import com.strandls.species.dao.SpeciesDataTableDao;
 import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
-import com.strandls.species.pojo.DataTableItem;
 import com.strandls.species.pojo.Reference;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesBatchContributor;
@@ -133,7 +132,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	private DataTableServiceApi dataTableService;
 
 	@Inject
-	private DataTableItemDao dataTableItemDao;
+	private SpeciesDataTableDao speciesDataTableDao;
 
 	private final Set<Long> blackListSFId = parseIds(
 			PropertyFileUtil.fetchProperty("config.properties", "blackListSFId"));
@@ -194,7 +193,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 		List<SpeciesBatchUploadRow> rows = new ArrayList<>(uploadRequest.getRows());
 		SpeciesBatchUploadThread uploadThread = new SpeciesBatchUploadThread(rows, uploaderId, dataTableId, request,
-				headers, writer, speciesDao, referenceDao, dataTableItemDao, speciesServices, speciesHelper,
+				headers, writer, speciesDao, referenceDao, speciesDataTableDao, speciesServices, speciesHelper,
 				resourceServices, logActivity, cacheConfig);
 		Thread thread = new Thread(uploadThread);
 		thread.start();
@@ -231,7 +230,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		bulkDto.setSpeciesGroup(details.getTaxonomicCoverageGroupIds().stream().filter(id -> id != null).distinct()
 				.map(String::valueOf).collect(Collectors.joining(",")));
 		bulkDto.setCreatedOn(new Date());
-		bulkDto.setDataTableType(DataTableItem.TYPE_SPECIES);
+		bulkDto.setDataTableType(SpeciesBatchDataTable.TYPE_SPECIES);
 		DataTableWkt dataTable;
 		try {
 			dataTableService = headers.addDataTableHeader(dataTableService, authHeader);
