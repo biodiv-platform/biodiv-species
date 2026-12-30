@@ -30,6 +30,7 @@ import com.strandls.species.pojo.SpeciesBatchFieldValue;
 import com.strandls.species.pojo.SpeciesBatchMedia;
 import com.strandls.species.pojo.SpeciesBatchUploadResult;
 import com.strandls.species.pojo.SpeciesBatchUploadRow;
+import com.strandls.species.pojo.SpeciesFieldUpdateData;
 import com.strandls.species.pojo.SpeciesResourceData;
 import com.strandls.species.service.Impl.LogActivities;
 import com.strandls.species.service.Impl.SpeciesBatchServiceImpl;
@@ -202,6 +203,9 @@ public class SpeciesBatchUploadThread implements Runnable {
 				if (!addCommonReferences(page.getId(), row.getReferences(), pageReferences))
 					result.setMessage((created ? "New species page created. " : "")
 							+ "Species fields saved, but the common references couldn't be added");
+				if (!attachFieldMedia(row.getFieldPayloads(), ids))
+					result.setMessage((result.getMessage() == null ? "" : result.getMessage() + ". ")
+							+ "Species fields saved, but some of their media couldn't be added");
 				if (dataTableId != null)
 					addToDataTable(page, row, result);
 				if (row.getMedia() != null && !row.getMedia().isEmpty()) {
@@ -312,6 +316,33 @@ public class SpeciesBatchUploadThread implements Runnable {
 			logger.error("Couldn't add media to species {}: {}", speciesId, e.getMessage());
 			return false;
 		}
+	}
+
+	/**
+	 * Adds the images of the saved species fields, as the site's species field form does.
+	 * Returns false if any couldn't be added; the fields stay saved.
+	 */
+	private boolean attachFieldMedia(List<SpeciesFieldUpdateData> payloads, List<Long> fieldIds) {
+		boolean allAdded = true;
+		for (int i = 0; i < fieldIds.size(); i++) {
+			List<SpeciesResourceData> media = payloads.get(i).getSpeciesFieldResource();
+			if (isEmpty(media))
+				continue;
+			try {
+				List<Resource> resources = speciesHelper.createResourceMapping(requestAuthHeader, uploaderId,
+						"SPECIES_FIELD", media);
+				if (!isEmpty(resources))
+					headers.addResourceHeaders(resourceServices, requestAuthHeader).createResource("SPECIES_FIELD",
+							fieldIds.get(i).toString(), resources);
+				// Files that couldn't be moved out of My Uploads are left out
+				if (resources == null || resources.size() < media.size())
+					allAdded = false;
+			} catch (Exception e) {
+				logger.error("Couldn't add media to species field {}: {}", fieldIds.get(i), e.getMessage());
+				allAdded = false;
+			}
+		}
+		return allAdded;
 	}
 
 	/** The page's main image: the best rated one of its gallery, else the first */

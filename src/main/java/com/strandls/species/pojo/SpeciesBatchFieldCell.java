@@ -1,5 +1,8 @@
 package com.strandls.species.pojo;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
@@ -13,6 +16,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * <li>license: license name or id (required)</li>
  * <li>references: optional, one per line or ; separated, each "Title | URL", "Title" or
  * "URL". Saved with this field only.</li>
+ * <li>media: optional images from My Uploads, shown with this field on the page</li>
  * </ul>
  *
  * A blank contributor, attribution or license falls back to the row's value, so sheets
@@ -29,6 +33,7 @@ public class SpeciesBatchFieldCell {
 	private String attribution;
 	private String license;
 	private String references;
+	private List<SpeciesBatchMedia> media = new ArrayList<>();
 
 	public SpeciesBatchFieldCell() {
 		super();
@@ -88,5 +93,13 @@ public class SpeciesBatchFieldCell {
 
 	public void setReferences(String references) {
 		this.references = references;
+	}
+
+	public List<SpeciesBatchMedia> getMedia() {
+		return media;
+	}
+
+	public void setMedia(List<SpeciesBatchMedia> media) {
+		this.media = media;
 	}
 }

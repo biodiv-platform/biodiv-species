@@ -8,7 +8,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * One checked species field of a batch upload row: which leaf field it fills, the
  * content (HTML or plain text), and this field's own resolved contributors,
- * attribution, license and its own references (common references go on the page). The
+ * attribution, license, images and its own references (common references go on the page). The
  * label and the resolved values are filled in by the preview.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -22,6 +22,7 @@ public class SpeciesBatchFieldValue {
 	private Long licenseId;
 	private String licenseName;
 	private List<Reference> references = new ArrayList<>();
+	private List<SpeciesBatchMedia> media = new ArrayList<>();
 
 	public SpeciesBatchFieldValue() {
 		super();
@@ -96,5 +97,13 @@ public class SpeciesBatchFieldValue {
 
 	public void setReferences(List<Reference> references) {
 		this.references = references;
+	}
+
+	public List<SpeciesBatchMedia> getMedia() {
+		return media;
+	}
+
+	public void setMedia(List<SpeciesBatchMedia> media) {
+		this.media = media;
 	}
 }

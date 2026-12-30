@@ -55,6 +55,7 @@ import com.strandls.species.pojo.SpeciesBatchUploadRequest;
 import com.strandls.species.pojo.SpeciesBatchUploadRow;
 import com.strandls.species.pojo.SpeciesBatchUploadStarted;
 import com.strandls.species.pojo.SpeciesFieldUpdateData;
+import com.strandls.species.pojo.SpeciesResourceData;
 import com.strandls.species.service.SpeciesBatchService;
 import com.strandls.species.service.SpeciesServices;
 import com.strandls.species.util.PropertyFileUtil;
@@ -441,8 +442,14 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		Set<Long> seen = new HashSet<>();
 
 		for (SpeciesBatchFieldCell value : values) {
-			if (value == null || SpeciesBatchParser.isBlank(value.getValue()))
+			if (value == null)
 				continue;
+			if (SpeciesBatchParser.isBlank(value.getValue())) {
+				if (value.getMedia() != null && !value.getMedia().isEmpty())
+					result.getWarnings().add((SpeciesBatchParser.isBlank(value.getLabel()) ? "Field " + value.getFieldId()
+							: value.getLabel().trim()) + " has media but no text, so its media isn't added");
+				continue;
+			}
 			Long fieldId = value.getFieldId();
 			if (fieldId == null) {
 				result.getErrors().add("Species field missing");
@@ -472,59 +479,75 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	// ---- media -------------------------------------------------------------
 
-	/**
-	 * The row's media files: each must be in the user's My Uploads (the UI matched
-	 * the names and sent their paths) and be an image, video or audio file. Every
-	 * file has its own license and contributor (from a media sheet), else the row's;
-	 * a blank license gets the site's default. A file can go to one species page
-	 * only: once added, it moves out of My Uploads.
-	 */
+	/** The row's gallery files; see resolveMediaFiles */
 	private void resolveMedia(SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result, Lookups lookups) {
-		List<SpeciesBatchMedia> cells = row.getMedia() == null ? new ArrayList<>() : row.getMedia();
-		if (cells.isEmpty())
-			return;
+		result.setMedia(resolveMediaFiles(row.getMedia(), pageKey(result), "the gallery", "Media", false, row, result,
+				lookups));
+	}
+
+	/**
+	 * Media files of the gallery or of one species field: each must be in the user's My
+	 * Uploads (the UI matched the names and sent their paths) and be an image, video or
+	 * audio file. Every file has its own license and contributor (from a media sheet),
+	 * else the row's; a blank license gets the site's default. A file can go to one place
+	 * only: once added, it moves out of My Uploads.
+	 *
+	 * @param place      identifies the gallery or field, null if the page isn't known
+	 * @param placeName  how messages call it
+	 * @param prefix     start of the messages, e.g. "Media" or "Brief: Media"
+	 * @param imagesOnly species fields show images only
+	 */
+	private List<SpeciesBatchMedia> resolveMediaFiles(List<SpeciesBatchMedia> cells, String place, String placeName,
+			String prefix, boolean imagesOnly, SpeciesBatchPreviewRow row, SpeciesBatchPreviewResult result,
+			Lookups lookups) {
+		List<SpeciesBatchMedia> files = new ArrayList<>();
+		if (cells == null)
+			return files;
 		List<String> errors = result.getErrors();
 		List<String> warnings = result.getWarnings();
 
-		// Each different license cell is checked, and reported, once per row
+		// Each different license cell is checked, and reported, once
 		Map<String, Optional<License>> licenses = new HashMap<>();
-
-		String pageKey = pageKey(result);
 		Set<String> seen = new HashSet<>();
 
 		for (SpeciesBatchMedia cell : cells) {
 			if (cell == null || SpeciesBatchParser.isBlank(cell.getName()))
 				continue;
 			String name = cell.getName().trim();
+			String file = prefix + " \"" + name + "\"";
 			if (Boolean.TRUE.equals(cell.getUploading())) {
-				errors.add("Media \"" + name
-						+ "\" is still uploading; wait for it in the Media uploader, then check again");
+				errors.add(file + " is still uploading; wait for it in the Media uploader, then check again");
 				continue;
 			}
 			if (SpeciesBatchParser.isBlank(cell.getPath())) {
-				errors.add("Media \"" + name + "\" isn't in My Uploads; add it in the Media uploader tab");
+				errors.add(file + " isn't in My Uploads; add it in the Media uploader tab");
 				continue;
 			}
 			String type = mediaType(cell.getType());
 			if (type == null) {
-				errors.add("Media \"" + name + "\" isn't an image, video or audio file");
+				errors.add(file + " isn't an image, video or audio file");
+				continue;
+			}
+			if (imagesOnly && !type.startsWith("image")) {
+				errors.add(file + " isn't an image; species fields show images only");
 				continue;
 			}
 			String path = cell.getPath().trim();
 			if (!seen.add(path)) {
-				warnings.add("Media \"" + name + "\" is listed more than once; it is added once");
+				warnings.add(file + " is listed more than once; it is added once");
 				continue;
 			}
-			if (pageKey != null) {
-				MediaUse first = lookups.mediaUses.putIfAbsent(path, new MediaUse(pageKey, result.getRowNumber()));
-				if (first != null && !first.rowNumber.equals(result.getRowNumber())) {
-					if (!first.pageKey.equals(pageKey)) {
-						errors.add("Media \"" + name + "\" is also used in row " + first.rowNumber
-								+ " for another species page; a file can go to one page only");
-						continue;
+			if (place != null) {
+				MediaUse first = lookups.mediaUses.putIfAbsent(path,
+						new MediaUse(place, placeName, result.getRowNumber()));
+				if (first != null) {
+					if (!first.place.equals(place)) {
+						errors.add(file + " is also used in row " + first.rowNumber + " for " + first.placeName
+								+ "; a file can be used in one place only");
+					} else {
+						warnings.add(file + " is also listed in row " + first.rowNumber
+								+ " for this page; it is added once");
 					}
-					warnings.add("Media \"" + name + "\" is also listed in row " + first.rowNumber
-							+ " for this page; it is added once");
 					continue;
 				}
 			}
@@ -536,7 +559,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			String licenseCell = SpeciesBatchParser
 					.trim(SpeciesBatchParser.isBlank(cell.getLicense()) ? row.getMediaLicense() : cell.getLicense());
 			License license = licenses.computeIfAbsent(licenseCell,
-					l -> Optional.ofNullable(resolveLicense(l, "Media: ", errors, warnings, lookups))).orElse(null);
+					l -> Optional.ofNullable(resolveLicense(l, prefix + ": ", errors, warnings, lookups))).orElse(null);
 			if (license != null) {
 				media.setLicenseId(license.getId());
 				media.setLicenseName(license.getName());
@@ -546,8 +569,9 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 			media.setContributor(contributor.isEmpty() ? null : contributor);
 			String caption = SpeciesBatchParser.trim(cell.getCaption());
 			media.setCaption(caption.isEmpty() ? null : caption);
-			result.getMedia().add(media);
+			files.add(media);
 		}
+		return files;
 	}
 
 	/**
@@ -562,7 +586,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 	}
 
 	/**
-	 * This field's own contributors, attribution, license and references. A blank
+	 * This field's own contributors, attribution, license, references and images. A blank
 	 * contributor, attribution or license cell falls back to the row-wide one
 	 * (already checked in previewRow, so its problems aren't repeated here).
 	 * Problems start with the field's label, so the preview says which field they
@@ -607,6 +631,13 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		warnBadReferenceLinks(own, prefix, result.getWarnings());
 		field.setReferences(own);
 
+		// Images (optional). Every row adds an entry of its own for the field, so the row
+		// is part of the place
+		String pageKey = pageKey(result);
+		field.setMedia(resolveMediaFiles(cell.getMedia(),
+				pageKey == null ? null : pageKey + ":field-" + cell.getFieldId() + ":row-" + result.getRowNumber(),
+				label, prefix + "Media", true, row, result, lookups));
+
 		return field;
 	}
 
@@ -616,9 +647,13 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		for (SpeciesBatchFieldValue field : result.getFields()) {
 			List<Long> contributorIds = field.getContributors().stream().map(SpeciesBatchContributor::getUserId)
 					.collect(Collectors.toList());
+			List<SpeciesResourceData> resources = field.getMedia().stream()
+					.map(m -> new SpeciesResourceData(m.getPath(), null, m.getType(), m.getCaption(), 0,
+							m.getLicenseId(), m.getContributor()))
+					.collect(Collectors.toList());
 			payloads.add(new SpeciesFieldUpdateData(false, field.getFieldId(), null, field.getLicenseId(),
 					field.getValue(), result.getStatus(), result.getLanguageId(), field.getAttributions(),
-					new ArrayList<>(), contributorIds, field.getReferences()));
+					resources, contributorIds, field.getReferences()));
 		}
 		return payloads;
 	}
@@ -632,13 +667,15 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 
 	// ---- per-request lookups -------------------------------------------------
 
-	/** First row of a request that uses a media file, and its species page */
+	/** First row of a request that uses a media file, and the gallery or field it is for */
 	private static class MediaUse {
-		private final String pageKey;
+		private final String place;
+		private final String placeName;
 		private final Integer rowNumber;
 
-		MediaUse(String pageKey, Integer rowNumber) {
-			this.pageKey = pageKey;
+		MediaUse(String place, String placeName, Integer rowNumber) {
+			this.place = place;
+			this.placeName = placeName;
 			this.rowNumber = rowNumber;
 		}
 	}
@@ -666,7 +703,7 @@ public class SpeciesBatchServiceImpl implements SpeciesBatchService {
 		 */
 		private final Map<String, Integer> sheetEntries = new HashMap<>();
 		/**
-		 * My Uploads path -> first row (and its page) that uses it, across this request
+		 * My Uploads path -> first use of the file (its row and place), across this request
 		 */
 		private final Map<String, MediaUse> mediaUses = new HashMap<>();
 		private Long defaultLicenseId;

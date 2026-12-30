@@ -3,9 +3,10 @@ package com.strandls.species.pojo;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
- * One media file of a species batch upload row, added to the species page gallery.
+ * One media file of a species batch upload row, added to the species page gallery or to
+ * one of the row's species fields.
  *
- * The UI matches each file name of the row's Media column to the user's My Uploads
+ * The UI matches each file name of the row's Media columns to the user's My Uploads
  * (the same uploads the observation datatable uses) and sends:
  * <ul>
  * <li>name: the file name as typed in the sheet</li>
