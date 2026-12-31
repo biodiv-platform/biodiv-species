@@ -40,6 +40,7 @@ public class ShowSpeciesPage {
 	private Map<String, Long> temporalData;
 	private List<DocumentMeta> documentMetaList;
 	private List<Reference> referencesListing;
+	private List<SpeciesDataTableInfo> dataTables;
 
 	/**
 	 * 
@@ -196,6 +197,14 @@ public class ShowSpeciesPage {
 
 	public void setReferencesListing(List<Reference> referencesListing) {
 		this.referencesListing = referencesListing;
+	}
+
+	public List<SpeciesDataTableInfo> getDataTables() {
+		return dataTables;
+	}
+
+	public void setDataTables(List<SpeciesDataTableInfo> dataTables) {
+		this.dataTables = dataTables;
 	}
 
 }

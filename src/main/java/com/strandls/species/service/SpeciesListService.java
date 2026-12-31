@@ -25,8 +25,9 @@ public interface SpeciesListService {
 
 	public MapAggregationResponse mapAggregate(String index, String type, String scientificName, String commonName,
 			String sGroup, String userGroupList, String taxonId, String mediaFilter, String createdOnMaxDate,
-			String createdOnMinDate, String revisedOnMinDate, String revisedOnMaxDate, String rank, String path,
-			String userId, String attributes, String reference, String description, Integer colorRange,
+			String createdOnMinDate, String revisedOnMinDate, String revisedOnMaxDate, String rank, String position,
+			String path, String userId, String attributes, String reference, String description, String dataTableId,
+			String dataTableName, Integer colorRange,
 			Map<String, List<String>> traitParams, MapSearchParams mapSearchParams);
 
 	public void csvDownload(MapSearchQuery mapSearchQuery, String index, String type, HttpServletRequest request, MapSearchParams mapSearchParams, String string, String authorId);

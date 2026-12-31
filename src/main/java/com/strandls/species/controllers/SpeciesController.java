@@ -866,9 +866,12 @@ public class SpeciesController {
 			@DefaultValue("") @QueryParam("mediaFilter") String mediaFilter,
 			@DefaultValue("") @QueryParam("reference") String reference,
 			@DefaultValue("") @QueryParam("featured") String featured,
-			@DefaultValue("") @QueryParam("rank") String rank, @DefaultValue("") @QueryParam("path") String path,
+			@DefaultValue("") @QueryParam("rank") String rank,
+			@DefaultValue("") @QueryParam("position") String position, @DefaultValue("") @QueryParam("path") String path,
 			@DefaultValue("") @QueryParam("description") String description,
 			@DefaultValue("") @QueryParam("attributes") String attributes,
+			@DefaultValue("") @QueryParam("dataTableId") String dataTableId,
+			@DefaultValue("") @QueryParam("dataTableName") String dataTableName,
 			@DefaultValue("40") @QueryParam("colorRange") Integer colorRange, @QueryParam("authorId") String authorId,
 			@DefaultValue("grid") @QueryParam("view") String view, @QueryParam("bulkAction") String bulkAction,
 			@QueryParam("selectAll") Boolean selectAll, @QueryParam("bulkUsergroupIds") String bulkUsergroupIds,
@@ -893,8 +896,8 @@ public class SpeciesController {
 
 			MapSearchQuery mapSearchQuery = esUtility.getMapSearchQuery(scientificName, commonName, sGroup,
 					userGroupList, taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate,
-					revisedOnMaxDate, rank, path, user, attributes, reference, description, colorRange, traitParams,
-					mapSearchParams);
+					revisedOnMaxDate, rank, position, path, user, attributes, reference, description, dataTableId,
+					dataTableName, colorRange, traitParams, mapSearchParams);
 
 			if (view.equalsIgnoreCase("csv_download") && request.getHeader(HttpHeaders.AUTHORIZATION) != null
 					&& !request.getHeader(HttpHeaders.AUTHORIZATION).isEmpty()) {
@@ -908,8 +911,8 @@ public class SpeciesController {
 
 				aggregationResult = listService.mapAggregate(index, type, scientificName, commonName, sGroup,
 						userGroupList, taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate,
-						revisedOnMaxDate, rank, path, user, attributes, reference, description, colorRange, traitParams,
-						mapSearchParams);
+						revisedOnMaxDate, rank, position, path, user, attributes, reference, description, dataTableId,
+						dataTableName, colorRange, traitParams, mapSearchParams);
 
 				SpeciesListPageData result = listService.searchList(index, type, mapSearchQuery, aggregationResult);
 

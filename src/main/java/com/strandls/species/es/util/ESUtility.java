@@ -63,6 +63,17 @@ public class ESUtility {
 		return LongIds;
 	}
 
+	/** Media filter value for species pages without any media */
+	public static final String NO_MEDIA = "no_media";
+
+	private MapExistQuery assignExistsQuery(String key, Boolean exists, String path) {
+		MapExistQuery existQuery = new MapExistQuery();
+		existQuery.setKey(key);
+		existQuery.setExists(exists);
+		existQuery.setPath(path);
+		return existQuery;
+	}
+
 	private MapAndBoolQuery assignBoolAndQuery(String key, List<Object> values, String path) {
 		MapAndBoolQuery andBool = new MapAndBoolQuery();
 		andBool.setKey(key);
@@ -99,8 +110,9 @@ public class ESUtility {
 
 	public MapSearchQuery getMapSearchQuery(String scientificName, String commonName, String sGroup,
 			String userGroupList, String taxonId, String mediaFilter, String createdOnMaxDate, String createdOnMinDate,
-			String revisedOnMinDate, String revisedOnMaxDate, String rank, String path, String userId,
-			String attributes, String reference, String description, Integer colorRange,
+			String revisedOnMinDate, String revisedOnMaxDate, String rank, String position, String path, String userId,
+			String attributes, String reference, String description, String dataTableId,
+			String dataTableName, Integer colorRange,
 			Map<String, List<String>> traitParams, MapSearchParams mapSearchParams) {
 		MapSearchQuery mapSearchQuery = new MapSearchQuery();
 		List<MapAndBoolQuery> boolAndLists = new ArrayList<MapAndBoolQuery>();
@@ -125,10 +137,28 @@ public class ESUtility {
 				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.RANK_KEYWORD.getValue(), rankList, null));
 			}
 
+//			taxon position filter
+			List<Object> positionList = cSTSOT(position);
+			if (!positionList.isEmpty()) {
+				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.POSITION_KEYWORD.getValue(), positionList, null));
+			}
+
 //			media type
 			List<Object> media = cSTSOT(mediaFilter);
-			if (!media.isEmpty()) {
+			if (media.contains(NO_MEDIA)) {
+				andMapExistQueries.add(assignExistsQuery(SpeciesIndex.MEDIATYPE.getValue(), false, null));
+			} else if (!media.isEmpty()) {
 				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.MEDIA_TYPE_KEYWORD.getValue(), media, null));
+			}
+
+//			datatable
+			List<Object> dataTableIds = cSTSOT(dataTableId);
+			if (!dataTableIds.isEmpty()) {
+				boolAndLists.add(assignBoolAndQuery(SpeciesIndex.DATATABLEID.getValue(), dataTableIds, null));
+			}
+			if (dataTableName != null && !dataTableName.isBlank()) {
+				andMatchPhraseQueries
+						.add(assignAndMatchPhrase(SpeciesIndex.DATATABLENAME.getValue(), dataTableName, null));
 			}
 
 //			taxon browser 

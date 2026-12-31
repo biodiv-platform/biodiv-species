@@ -12,9 +12,12 @@ public enum SpeciesIndex {
 	TRAITS("facts.value"), // term or bool query
 	CREATEDON("species.dateCreated"), LASTREVISED("species.lastUpdated"),
 	MEDIA_TYPE_KEYWORD("resourceData.resource.type.keyword"), RANK_KEYWORD("taxonomyDefinition.rank.keyword"),
+	POSITION_KEYWORD("taxonomyDefinition.position.keyword"), // terms search comma sep or query
 	FIELD_PATH("fieldData.path"), FIELD_DESCRIPTION("fieldData.fieldData.description"),
 	FIELD_REFERENCES("fieldData.references.title"), FIELD_CONTRIBUTOR("fieldData.contributor.id"),
 	FIELD_ATTRIBUTION("fieldData.attributions"), FIELD_DATA("fieldData"),
+	DATATABLEID("dataTables.id"), // terms search comma sep or query
+	DATATABLENAME("dataTables.title"), // match phrase
 
 //	Traits and facts filter
 	FACT_VALUEID("facts.valueId"), FACT_KEYWORD("nested.facts.valueId"), TRAITS_NAME_KEYWORD("nested.facts.nameId"),

@@ -6,8 +6,10 @@ package com.strandls.species.service.Impl;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -173,24 +175,41 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 
 	}
 
+	/** Counts the species without media, for the media filter */
+	private void getNoMediaCountLatch(String index, String type, MapSearchQuery searchQuery,
+			Map<String, Long> mediaCount, CountDownLatch latch) {
+		executor.submit(() -> {
+			try {
+				MapResponse response = esService.search(index, type, null, null, false, null, null, searchQuery);
+				if (response != null && response.getTotalDocuments() != null)
+					mediaCount.put(ESUtility.NO_MEDIA, response.getTotalDocuments());
+			} catch (Exception e) {
+				logger.error("Couldn't count the species without media: {}", e.getMessage());
+			} finally {
+				latch.countDown();
+			}
+		});
+	}
+
 	@Override
 	public MapAggregationResponse mapAggregate(String index, String type, String scientificName, String commonName,
 			String sGroup, String userGroupList, String taxonId, String mediaFilter, String createdOnMaxDate,
-			String createdOnMinDate, String revisedOnMinDate, String revisedOnMaxDate, String rank, String path,
-			String userId, String attributes, String reference, String description, Integer colorRange,
-			Map<String, List<String>> traitParams, MapSearchParams mapSearchParams) {
+			String createdOnMinDate, String revisedOnMinDate, String revisedOnMaxDate, String rank, String position,
+			String path, String userId, String attributes, String reference, String description, String dataTableId,
+			String dataTableName, Integer colorRange, Map<String, List<String>> traitParams, MapSearchParams mapSearchParams) {
 
 		MapSearchQuery mapSearchQueryFilter;
 		MapSearchQuery mapSearchQuery = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
 				taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank,
-				path, userId, attributes, reference, description, colorRange, traitParams, mapSearchParams);
+				position, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
 
 		String omiter = null;
 		MapAggregationResponse aggregationResponse = new MapAggregationResponse();
 
 		Map<String, AggregationResponse> mapAggResponse = new HashMap<String, AggregationResponse>();
 
-		int totalLatch = 6;
+		int totalLatch = 8;
 //		latch count down
 		CountDownLatch latch = new CountDownLatch(totalLatch);
 
@@ -199,7 +218,8 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, omiter, userGroupList,
 					taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank,
-					path, userId, attributes, reference, description, colorRange, traitParams, mapSearchParams);
+					position, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.SGROUP.getValue(), mapSearchQueryFilter, mapAggResponse, latch,
 					null);
@@ -213,8 +233,9 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 		if (userGroupList != null && !userGroupList.isEmpty()) {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, omiter, taxonId,
-					mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank, path,
-					userId, attributes, reference, description, colorRange, traitParams, mapSearchParams);
+					mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank, position, path,
+					userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.USERGROUPID.getValue(), mapSearchQueryFilter, mapAggResponse,
 					latch, null);
@@ -229,8 +250,9 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 		if (mediaFilter != null && !mediaFilter.isEmpty()) {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
-					taxonId, omiter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank, path,
-					userId, attributes, reference, description, colorRange, traitParams, mapSearchParams);
+					taxonId, omiter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank, position, path,
+					userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.MEDIA_TYPE_KEYWORD.getValue(), mapSearchQueryFilter,
 					mapAggResponse, latch, null);
@@ -240,12 +262,25 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 					latch, null);
 		}
 
+//		species without media, only the count is needed
+		MapSearchParams countParams = new MapSearchParams();
+		countParams.setFrom(0);
+		countParams.setLimit(0);
+		Map<String, Long> noMediaCount = new ConcurrentHashMap<>();
+		getNoMediaCountLatch(index, type,
+				esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList, taxonId,
+						ESUtility.NO_MEDIA, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate,
+						rank, position, path, userId, attributes, reference, description, dataTableId, dataTableName,
+						colorRange, traitParams, countParams),
+				noMediaCount, latch);
+
 //		traits aggregation
 		if (traitParams != null && !traitParams.isEmpty()) {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
 					taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank,
-					path, userId, attributes, reference, description, colorRange, null, mapSearchParams);
+					position, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					null, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.FACT_KEYWORD.getValue(), mapSearchQueryFilter, mapAggResponse,
 					latch, null);
@@ -260,7 +295,8 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
 					taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate,
-					omiter, path, userId, attributes, reference, description, colorRange, traitParams, mapSearchParams);
+					omiter, position, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.RANK_KEYWORD.getValue(), mapSearchQueryFilter, mapAggResponse,
 					latch, null);
@@ -270,12 +306,29 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 					null);
 		}
 
+//		position aggregation
+		if (position != null && !position.isEmpty()) {
+
+			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
+					taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank,
+					omiter, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					traitParams, mapSearchParams);
+
+			getAggregateLatch(index, type, SpeciesIndex.POSITION_KEYWORD.getValue(), mapSearchQueryFilter,
+					mapAggResponse, latch, null);
+
+		} else {
+			getAggregateLatch(index, type, SpeciesIndex.POSITION_KEYWORD.getValue(), mapSearchQuery, mapAggResponse,
+					latch, null);
+		}
+
 //		traits name aggregation
 		if (traitParams != null && !traitParams.isEmpty()) {
 
 			mapSearchQueryFilter = esUtility.getMapSearchQuery(scientificName, commonName, sGroup, userGroupList,
 					taxonId, mediaFilter, createdOnMaxDate, createdOnMinDate, revisedOnMinDate, revisedOnMaxDate, rank,
-					path, userId, attributes, reference, description, colorRange, null, mapSearchParams);
+					position, path, userId, attributes, reference, description, dataTableId, dataTableName, colorRange,
+					null, mapSearchParams);
 
 			getAggregateLatch(index, type, SpeciesIndex.TRAITS_NAME_KEYWORD.getValue(), mapSearchQueryFilter,
 					mapAggResponse, latch, null);
@@ -311,12 +364,18 @@ public class SpeciesListServiceImpl implements SpeciesListService {
 		aggregationResponse.setGroupTraits(mapAggResponse.get(SpeciesIndex.FACT_KEYWORD.getValue()) != null
 				? mapAggResponse.get(SpeciesIndex.FACT_KEYWORD.getValue()).getGroupAggregation()
 				: null);
-		aggregationResponse.setGroupMediaType(mapAggResponse.get(SpeciesIndex.MEDIA_TYPE_KEYWORD.getValue()) != null
-				? mapAggResponse.get(SpeciesIndex.MEDIA_TYPE_KEYWORD.getValue()).getGroupAggregation()
-				: null);
+		Map<String, Long> groupMediaType = new LinkedHashMap<>();
+		AggregationResponse mediaAggregation = mapAggResponse.get(SpeciesIndex.MEDIA_TYPE_KEYWORD.getValue());
+		if (mediaAggregation != null && mediaAggregation.getGroupAggregation() != null)
+			groupMediaType.putAll(mediaAggregation.getGroupAggregation());
+		groupMediaType.putAll(noMediaCount);
+		aggregationResponse.setGroupMediaType(groupMediaType);
 
 		aggregationResponse.setGroupRank(mapAggResponse.get(SpeciesIndex.RANK_KEYWORD.getValue()) != null
 				? mapAggResponse.get(SpeciesIndex.RANK_KEYWORD.getValue()).getGroupAggregation()
+				: null);
+		aggregationResponse.setGroupPosition(mapAggResponse.get(SpeciesIndex.POSITION_KEYWORD.getValue()) != null
+				? mapAggResponse.get(SpeciesIndex.POSITION_KEYWORD.getValue()).getGroupAggregation()
 				: null);
 		aggregationResponse.setGroupTraitsName(mapAggResponse.get(SpeciesIndex.TRAITS_NAME_KEYWORD.getValue()) != null
 				? mapAggResponse.get(SpeciesIndex.TRAITS_NAME_KEYWORD.getValue()).getGroupAggregation()

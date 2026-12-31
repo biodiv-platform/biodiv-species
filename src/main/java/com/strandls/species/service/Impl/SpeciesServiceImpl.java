@@ -67,6 +67,7 @@ import com.strandls.species.dao.FieldHeaderDao;
 import com.strandls.species.dao.FieldNewDao;
 import com.strandls.species.dao.ReferenceDao;
 import com.strandls.species.dao.SpeciesDao;
+import com.strandls.species.dao.SpeciesDataTableDao;
 import com.strandls.species.dao.SpeciesFieldAudienceTypeDao;
 import com.strandls.species.dao.SpeciesFieldContributorDao;
 import com.strandls.species.dao.SpeciesFieldDao;
@@ -89,6 +90,7 @@ import com.strandls.species.pojo.ReferenceCreateData;
 import com.strandls.species.pojo.ShowSpeciesPage;
 import com.strandls.species.pojo.Species;
 import com.strandls.species.pojo.SpeciesCreateData;
+import com.strandls.species.pojo.SpeciesDataTableInfo;
 import com.strandls.species.pojo.SpeciesDataTableList;
 import com.strandls.species.pojo.SpeciesField;
 import com.strandls.species.pojo.SpeciesFieldAudienceType;
@@ -173,6 +175,9 @@ public class SpeciesServiceImpl implements SpeciesServices {
 
 	@Inject
 	private SpeciesDao speciesDao;
+
+	@Inject
+	private SpeciesDataTableDao speciesDataTableDao;
 
 	@Inject
 	private SpeciesFieldDao speciesFieldDao;
@@ -317,6 +322,7 @@ public class SpeciesServiceImpl implements SpeciesServices {
 				ShowSpeciesPage showSpeciesPage = new ShowSpeciesPage(species, prefferedCommonName, speciesGroup,
 						breadCrumbs, taxonomyDefinition, resourceData, fieldData, facts, userGroupList, featured, names,
 						temporalData, documentMetaList, referencesList);
+				showSpeciesPage.setDataTables(speciesDataTableDao.findDataTablesBySpeciesId(speciesId));
 
 				return showSpeciesPage;
 
@@ -483,6 +489,10 @@ public class SpeciesServiceImpl implements SpeciesServices {
 
 			if (showPagePayload.getTaxonomicNames().getCommonNames().stream().allMatch(Objects::isNull)) {
 				showPagePayload.getTaxonomicNames().setCommonNames(new ArrayList<CommonName>());
+			}
+
+			if (showPagePayload.getDataTables() == null) {
+				showPagePayload.setDataTables(new ArrayList<SpeciesDataTableInfo>());
 			}
 
 			if (showPagePayload.getFieldData() == null) {
